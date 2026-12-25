@@ -106,7 +106,8 @@ class CashFlow_Order_State {
         $request->set_body_params( $body );
         $applied = $applier->apply( $request, $stamp, $still_ours );
         if ( is_wp_error( $applied ) ) {
-            return self::failed( $applied->get_error_message() );
+            // WooCommerce writes its messages for a web page: &quot;x&quot;.
+            return self::failed( html_entity_decode( strip_tags( $applied->get_error_message() ), ENT_QUOTES, 'UTF-8' ) );
         }
         return [ 'outcome' => 'applied', 'order' => $applier->serialize( $applied ) ];
     }

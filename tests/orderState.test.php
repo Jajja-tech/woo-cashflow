@@ -120,7 +120,7 @@ echo "── what cannot be done leaves nothing behind\n";
 shop();
 $before = serialize( order() );
 $r = send( 6, EDIT + [ 'coupon_lines' => [ [ 'code' => 'gone' ] ] ] );
-ok( 'a coupon the store refuses: failed, in WooCommerce\'s words', is( $r, 'failed' ) && str_contains( $r['error'], 'gone' ), json_encode( $r ) );
+ok( 'a coupon the store refuses: failed, in WooCommerce\'s words', is( $r, 'failed' ) && str_contains( $r['error'], 'Coupon "gone"' ), json_encode( $r ) );
 ok( 'the lines and totals saved on the way are taken back, and forgotten by the cache', serialize( order() ) === $before && CF_TestState::$cache_flushes === 1 );
 CF_TestState::$throw_on_calculate_totals = new RuntimeException( 'deadlock found' );
 $r = send( 6, EDIT );

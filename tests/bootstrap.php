@@ -765,7 +765,7 @@ class WC_REST_Orders_Controller {
     protected function calculate_coupons( $request, $order ) {
         foreach ( (array) $request->get_param( 'coupon_lines' ) as $c ) {
             if ( isset( $c['id'] ) ) { throw new WC_REST_Exception( 'woocommerce_rest_coupon_item_id_readonly', 'Coupon item ID is readonly.', 400 ); }
-            if ( 'gone' === $c['code'] ) { throw new WC_REST_Exception( 'woocommerce_rest_invalid_coupon', 'Coupon "gone" does not exist!', 400 ); }
+            if ( 'gone' === $c['code'] ) { throw new WC_REST_Exception( 'woocommerce_rest_invalid_coupon', 'Coupon &quot;gone&quot; does not exist!', 400 ); }
         }
         return true;
     }

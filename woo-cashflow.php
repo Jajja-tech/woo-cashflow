@@ -3,7 +3,7 @@
  * Plugin Name: CashFlow Sync
  * Plugin URI:  https://cashflow.pk
  * Description: Keeps your orders, products and courier details the same in WooCommerce and CashFlow.pk.
- * Version:     6.11.0
+ * Version:     6.13.0
  * Update URI:  https://github.com/Jajja-tech/woo-cashflow
  * Author:      CashFlow.pk
  * Author URI:  https://cashflow.pk
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────
-define( 'CASHFLOW_VERSION',    '6.11.0' );
+define( 'CASHFLOW_VERSION',    '6.13.0' );
 define( 'CASHFLOW_PLUGIN_FILE', __FILE__ );
 define( 'CASHFLOW_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CASHFLOW_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
@@ -52,26 +52,14 @@ add_action( 'before_woocommerce_init', function () {
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-prefix.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-icons.php';
 
-// ── Auto-update from GitHub (Plugin Update Checker v5.7) ───────────
-// Stores pull new versions straight from the public GitHub repo's `main`
-// branch: bump the Version header above, merge to main, and every site
-// sees the update in WP-admin (auto-checked ~twice daily). No wp.org.
-$cf_puc_loader = plugin_dir_path( __FILE__ ) . 'includes/plugin-update-checker/plugin-update-checker.php';
-if ( file_exists( $cf_puc_loader ) ) {
-    require_once $cf_puc_loader;
-    if ( class_exists( '\\YahnisElsts\\PluginUpdateChecker\\v5\\PucFactory' ) ) {
-        try {
-            $cf_update_checker = \YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
-                'https://github.com/Jajja-tech/woo-cashflow/',
-                __FILE__,          // main plugin file — PUC reads its Version header on the branch
-                'woo-cashflow'     // plugin slug (must match the installed folder name)
-            );
-            // Stable releases live on `main`; PUC compares its Version header to the installed one.
-            $cf_update_checker->setBranch( 'main' );
-        } catch ( Throwable $e ) {
-            error_log( '[CashFlow Sync] Update checker init failed: ' . $e->getMessage() );
-        }
-    }
+// ── Updates from GitHub releases ───────────────────────────────────
+// A version reaches the stores when it is published as a GitHub release, not
+// when it is merged to `main`. How to ship one: docs/releasing.md.
+try {
+    require_once plugin_dir_path( __FILE__ ) . 'includes/updates.php';
+    cf_build_update_checker( __FILE__ );
+} catch ( Throwable $e ) {
+    error_log( '[CashFlow Sync] Update checker init failed: ' . $e->getMessage() );
 }
 
 // ── Red warning banner when a plugin update is pending ─────────────

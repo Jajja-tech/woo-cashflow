@@ -1,31 +1,24 @@
 # Shipping a plugin version
 
 Stores are offered a version when it is **published as a GitHub release**.
-Merging to `main` does not ship anything by itself (see "Stores still on 6.11.0"
-for the one exception).
+GitHub does that itself: a new version number on `main` is tested and published
+to every shop (`.github/workflows/release.yml`, `bin/publish-release.sh`). So a
+version goes to `main` only after its owner said yes to that version.
 
 ## Steps
 
-1. On `main`, set the new version in both places in `woo-cashflow.php`: the
+1. On a branch, set the new version in both places in `woo-cashflow.php`: the
    `Version:` header and `CASHFLOW_VERSION`. `tests/versionContract.test.php`
    fails if they differ.
-2. Run `./tests/run.sh`.
-3. Tag that commit on `main` with `v` and the same version, and push the tag:
+2. Write `docs/releases/<version>.md`. It is what a store sees under "View
+   details". `tests/publishRelease.test.php` fails without it.
+3. Run `./tests/run.sh`.
+4. After the yes to this version: push that exact commit to `main`. If the
+   server must go first, push only when the server is live.
+5. Check on GitHub that the "release" run is green and the release is there.
 
-   ```
-   git checkout main && git pull
-   git tag v6.12.0
-   git push origin v6.12.0
-   ```
-
-4. Publish the release from that tag:
-
-   ```
-   gh release create v6.12.0 --verify-tag --latest --title "6.12.0" --notes "What changed"
-   ```
-
-   Or on GitHub: Releases, Draft a new release, choose the tag, Publish. The
-   notes are what a store sees under "View details".
+A push to `main` without a new version number publishes nothing. A version lower
+than a published one is refused.
 
 Stores check about twice a day. A store owner can press "Check for updates" on
 the Plugins page to check at once.

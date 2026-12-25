@@ -1,0 +1,41 @@
+name: release
+
+# A new version number on main is published to every shop, after the tests.
+# So main only ever gets a version its owner said yes to (docs/releasing.md).
+# A push without a new version number only runs the tests.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./tests/run.sh
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the version that main holds, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./bin/publish-release.sh

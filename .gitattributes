@@ -6,3 +6,5 @@
 /.vscode          export-ignore
 /.DS_Store        export-ignore
 /docs             export-ignore
+/.github          export-ignore
+/bin              export-ignore

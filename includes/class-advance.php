@@ -47,6 +47,9 @@ class CashFlow_Advance {
 
 	const NONCE_ACTION = 'cashflow_advance';
 
+	/** Where a connection is really made and repaired (same link as the settings page). */
+	const RECONNECT = 'Open the Integrations page in CashFlow (app.cashflow.pk/integrations) and connect this store';
+
 	/** Cached accounts list, so a brief CashFlow outage does not blank the picker. */
 	const ACCOUNTS_TRANSIENT = 'cashflow_finance_accounts';
 	const ACCOUNTS_TTL       = 600;
@@ -120,8 +123,8 @@ class CashFlow_Advance {
 	 * @param string|null $read_subject When set, this call is a READ and a failure
 	 *                                  is described as a failure to LOAD that
 	 *                                  subject. Writes leave it null. The two need
-	 *                                  different words: every branch of a write's
-	 *                                  error ends in "Nothing was recorded", which
+	 *                                  different words: a write's error
+	 *                                  says what was or was not saved, which
 	 *                                  on a read tells the user a payment may have
 	 *                                  failed to save when none was ever being
 	 *                                  saved — a small lie whose obvious next move
@@ -134,14 +137,17 @@ class CashFlow_Advance {
 				'ok'     => false,
 				'status' => 0,
 				'data'   => null,
-				'error'  => 'This store is not connected to CashFlow. Connect it under CashFlow → Settings, then reload this order.',
+				'error'  => 'This store is not connected to CashFlow. ' . self::RECONNECT . ', then reload this order.',
+				'detail' => 'no connection secret',
 			];
 		}
 
 		$res = CashFlow_Plugin::api_request( $endpoint, $method, $body, $secret );
 
 		if ( empty( $res['ok'] ) ) {
-			$res['error'] = ( null === $read_subject )
+			// The technical reason goes to the Activity log, never to the owner's screen.
+			$res['detail'] = trim( 'HTTP ' . (int) ( $res['status'] ?? 0 ) . ' ' . (string) ( $res['data']['error'] ?? $res['error'] ?? '' ) );
+			$res['error']  = ( null === $read_subject )
 				? self::error_message( $res )
 				: self::read_error_message( $res, $read_subject );
 		}
@@ -149,42 +155,41 @@ class CashFlow_Advance {
 	}
 
 	/**
-	 * Turn an API failure into something a shop manager can act on.
+	 * Turn a failed WRITE into something a shop manager can act on.
 	 *
-	 * The status-0 wording is deliberate: a transport failure means we do NOT
-	 * know whether the write landed, and saying "nothing was recorded" would be
-	 * a guess presented as fact.
+	 * The first check decides whether the result is KNOWN. No answer (status 0),
+	 * a timeout or a server fault all leave a payment that may or may not have
+	 * been saved, and external_id only protects a retry of the same request, not
+	 * a person typing the money in again. So the warning comes before any error
+	 * text that arrived with the failure.
 	 */
 	private static function error_message( $res ) {
+		$status = isset( $res['status'] ) ? (int) $res['status'] : 0;
+
+		if ( 0 === $status || 408 === $status || $status >= 500 ) {
+			return 'CashFlow did not confirm this, so we cannot tell if it was saved. It may already be saved. Reload this order and check the payments list before you add or change it again.';
+		}
 		if ( ! empty( $res['data']['error'] ) ) {
 			return (string) $res['data']['error'];
 		}
-		if ( ! empty( $res['error'] ) ) {
-			return (string) $res['error'];
-		}
-
-		$status = isset( $res['status'] ) ? (int) $res['status'] : 0;
-		if ( 0 === $status ) {
-			return 'CashFlow could not be reached, so this was NOT confirmed. Reload the order and check whether it was recorded before trying again.';
-		}
 		if ( 401 === $status ) {
-			return 'CashFlow rejected this store’s connection. Reconnect under CashFlow → Settings.';
+			return 'CashFlow did not accept this store’s connection. ' . self::RECONNECT . ' again. Nothing was saved.';
 		}
 		if ( 403 === $status ) {
-			return 'CashFlow refused this request for this store.';
+			return 'CashFlow does not allow this for this store. Nothing was saved.';
 		}
 		if ( 404 === $status ) {
-			return 'CashFlow has no record of this order yet — it appears there once the order syncs. Nothing was recorded.';
+			return 'CashFlow does not have this order yet. It appears there once the order has synced. Nothing was saved.';
 		}
-		return 'CashFlow returned an unexpected error (HTTP ' . $status . '). Nothing was recorded.';
+		return 'CashFlow could not accept this. Nothing was saved.';
 	}
 
 	/**
 	 * Turn a failed READ into something a shop manager can act on.
 	 *
 	 * Deliberately not error_message(): that one speaks for a write, and none of
-	 * its reassurances ("Nothing was recorded", "check whether it was recorded
-	 * before trying again") are true — or safe — when all the user did was open a
+	 * its words ("Nothing was saved", "check the payments list before you add or
+	 * change it again") are true — or safe — when all the user did was open a
 	 * panel.
 	 *
 	 * Status is checked BEFORE the backend's own `error` string, which is the
@@ -201,13 +206,13 @@ class CashFlow_Advance {
 			return 'CashFlow could not be reached, so ' . $subject . ' could not be loaded.';
 		}
 		if ( 401 === $status ) {
-			return 'CashFlow rejected this store’s connection, so ' . $subject . ' could not be loaded. Reconnect under CashFlow → Settings.';
+			return 'CashFlow rejected this store’s connection, so ' . $subject . ' could not be loaded. ' . self::RECONNECT . ' again.';
 		}
 		if ( 403 === $status ) {
 			return 'CashFlow refused to show ' . $subject . ' for this store.';
 		}
 		if ( 404 === $status ) {
-			return 'CashFlow has no record of this order yet — it appears there once the order syncs, and advance payments can be recorded from here after that.';
+			return 'CashFlow does not have this order yet. It appears there once the order has synced, and then you can add advance payments here.';
 		}
 		if ( ! empty( $res['data']['error'] ) ) {
 			return 'CashFlow could not load ' . $subject . ': ' . (string) $res['data']['error'];
@@ -946,7 +951,7 @@ class CashFlow_Advance {
 
 		if ( empty( $res['ok'] ) ) {
 			// Fail loudly, write nothing (Golden Rule #6).
-			CashFlow_Plugin::log( 'advance_add', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_add', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 
@@ -989,7 +994,7 @@ class CashFlow_Advance {
 		);
 
 		if ( empty( $res['ok'] ) ) {
-			CashFlow_Plugin::log( 'advance_edit', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_edit', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 
@@ -1014,7 +1019,7 @@ class CashFlow_Advance {
 		$res = self::api( '/plugin/advance-payments/' . rawurlencode( $payment_id ), 'DELETE' );
 
 		if ( empty( $res['ok'] ) ) {
-			CashFlow_Plugin::log( 'advance_delete', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_delete', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 

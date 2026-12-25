@@ -123,12 +123,12 @@
 					return;
 				}
 				// success:false — the server rejected it and changed nothing.
-				say( ( res && res.data && res.data.message ) || 'CashFlow rejected the change. Nothing was recorded.', true );
+				say( ( res && res.data && res.data.message ) || 'CashFlow did not accept the change. Nothing was saved.', true );
 			} )
 			.fail( function ( xhr ) {
 				var msg = xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message;
 				say(
-					msg || 'The request failed and CashFlow did not confirm it. Reload the order and check before trying again.',
+					msg || 'We cannot tell if this was saved. It may already be saved. Reload this order and check the payments list before you add or change it again.',
 					true
 				);
 			} )

@@ -177,6 +177,8 @@ class CashFlow_Plugin {
                 }
             }
 
+            self::remove_retired_settings();
+
             // Boot each module safely
             $modules = [
                 'CashFlow_Statuses',
@@ -268,9 +270,24 @@ class CashFlow_Plugin {
             'connected'         => false,
             'connected_at'      => '',
             'store_url'         => '',
-            'sync_courier_meta' => true,
-            'bidirectional'     => true,
         ] );
+    }
+
+    /** The two old Sync Settings switches, which nothing ever read. */
+    const RETIRED_SETTINGS = [ 'sync_courier_meta', 'bidirectional' ];
+
+    /**
+     * Drops what older versions stored for them. Runs on every boot, like the
+     * catalogue table upgrade, because an auto-update never fires the
+     * activation hook. It writes only while there is something to remove.
+     */
+    public static function remove_retired_settings() {
+        $stored = get_option( CASHFLOW_OPTION_KEY, [] );
+        if ( ! is_array( $stored ) ) { return; }
+        $kept = array_diff_key( $stored, array_flip( self::RETIRED_SETTINGS ) );
+        if ( count( $kept ) !== count( $stored ) ) {
+            update_option( CASHFLOW_OPTION_KEY, $kept );
+        }
     }
 
     public static function save_settings( $data ) {

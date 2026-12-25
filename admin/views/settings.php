@@ -32,7 +32,6 @@ $site_url  = CashFlow_Security::get_verified_site_url();
 
   <div class="cf-tabs" role="tablist">
     <button class="cf-tab is-active" data-tab="store"     role="tab"><?php echo cf_icon( 'plug', 14 ); ?> Store</button>
-    <button class="cf-tab"           data-tab="sync"      role="tab"><?php echo cf_icon( 'settings', 14 ); ?> Sync Settings</button>
     <button class="cf-tab"           data-tab="endpoints" role="tab"><?php echo cf_icon( 'link-2', 14 ); ?> Endpoints</button>
     <button class="cf-tab"           data-tab="activity"  role="tab"><?php echo cf_icon( 'scroll-text', 14 ); ?> Activity</button>
   </div>
@@ -185,44 +184,6 @@ $site_url  = CashFlow_Security::get_verified_site_url();
       </div>
     </div>
     <?php endif; ?>
-  </div>
-
-  <!-- Panel: Sync Settings -->
-  <div class="cf-panel" data-panel="sync">
-    <div class="cf-card">
-      <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'settings', 16 ); ?> Sync Settings</h2>
-        <p>Control what gets synced between WooCommerce and CashFlow</p>
-      </div>
-      <div class="cf-card-body">
-        <?php
-        $toggles = [
-          'sync_courier_meta' => [ 'truck',            'Courier Meta',    'Update WC order meta when courier is booked in CashFlow'    ],
-          'bidirectional'     => [ 'arrow-left-right', 'Bi-directional', 'Allow CashFlow to update order status back in WooCommerce' ],
-        ];
-        foreach ( $toggles as $key => [ $icon, $label, $desc ] ) :
-          $checked = ! empty( $settings[$key] );
-        ?>
-        <label class="cf-toggle">
-          <span class="cf-toggle-info">
-            <?php echo cf_icon( $icon, 17 ); ?>
-            <span>
-              <strong><?php echo esc_html( $label ); ?></strong>
-              <span><?php echo esc_html( $desc ); ?></span>
-            </span>
-          </span>
-          <span class="cf-switch">
-            <input type="checkbox" name="<?php echo esc_attr( $key ); ?>" <?php checked( $checked ); ?>>
-            <span class="cf-switch-slider"></span>
-          </span>
-        </label>
-        <?php endforeach; ?>
-        <div class="cf-save-row">
-          <button class="cf-btn cf-btn-primary" id="cf-save-settings-btn"><?php echo cf_icon( 'check', 15 ); ?> Save Settings</button>
-          <span id="cf-settings-msg" class="cf-save-note"></span>
-        </div>
-      </div>
-    </div>
   </div>
 
   <!-- Panel: Endpoints -->

@@ -11,7 +11,6 @@ class CashFlow_Admin {
         add_action( 'admin_menu',            [ $this, 'add_menu'          ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets'    ] );
         add_action( 'admin_notices',         [ $this, 'show_notices'      ] );
-        add_action( 'wp_ajax_cashflow_save_settings',       [ $this, 'ajax_save_settings'       ] );
         add_action( 'wp_ajax_cashflow_get_sync_log',        [ $this, 'ajax_get_sync_log'        ] );
         add_action( 'wp_ajax_cashflow_disconnect',          [ $this, 'ajax_disconnect'          ] );
     }
@@ -58,20 +57,6 @@ class CashFlow_Admin {
             }
             echo '</p></div>';
         }
-    }
-
-    public function ajax_save_settings() {
-        check_ajax_referer( 'cashflow_nonce', 'nonce' );
-        if ( ! current_user_can( 'manage_woocommerce' ) ) {
-            wp_send_json_error( [ 'message' => 'Permission denied' ] );
-        }
-        $settings = CashFlow_Plugin::get_settings();
-        $fields = [ 'sync_courier_meta', 'bidirectional' ];
-        foreach ( $fields as $f ) {
-            $settings[ $f ] = ! empty( $_POST[ $f ] );
-        }
-        update_option( CASHFLOW_OPTION_KEY, $settings );
-        wp_send_json_success( [ 'message' => 'Settings saved' ] );
     }
 
     public function ajax_get_sync_log() {

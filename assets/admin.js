@@ -76,28 +76,6 @@
         );
     });
 
-    // ── Save settings ──────────────────────────────────────────────
-    $('#cf-save-settings-btn').on('click', function() {
-        const data = {};
-        $('.cf-toggle input[type=checkbox]').each(function() {
-            data[$(this).attr('name')] = $(this).is(':checked') ? 1 : 0;
-        });
-        setBtn(this, true, 'Saving…');
-        ajax('cashflow_save_settings', data,
-            () => {
-                const el = document.getElementById('cf-settings-msg');
-                if (el) {
-                    el.innerHTML = IC.check + ' Saved';
-                    el.style.display = 'inline-flex';
-                    el.style.color = '#16a34a';
-                    setTimeout(() => { el.style.display = 'none'; }, 2500);
-                }
-                setBtn(this, false);
-            },
-            (e) => { msg('#cf-settings-msg', IC.err + ` ${esc(e)}`, 'err'); setBtn(this, false); }
-        );
-    });
-
     // ── Sync log ───────────────────────────────────────────────────
     $('#cf-load-log-btn').on('click', function() {
         setBtn(this, true, 'Loading…');

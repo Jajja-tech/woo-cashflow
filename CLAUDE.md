@@ -17,14 +17,21 @@ These are standing instructions from the user. Follow them without exception.
   ```
 
 ## Workflow
-- Work happens on branch `claude/session-3` in each repo (cashflow-backend,
-  cashflow-pk, woo-cashflow). Do not push to other branches without explicit permission.
-- On the user's signal **"MRS"**: merge `claude/session-3` into `main` and resync.
+- Work happens on the branch the session was given, in each repo (cashflow-backend,
+  cashflow-frontend, woo-cashflow). If none was given, ask the user. Do not push to other
+  branches without explicit permission.
+- On the user's signal **"MRS"**: merge the work branch into `main` and resync.
 - Do every Supabase / production-data task **only with the user's explicit permission**,
   one action at a time. Never mutate prod data without showing a dry-run first.
 
 ## Repos
-- cashflow-backend — Node/Express API + SQL migrations (update system applies pending
-  SQL from /migrations on boot).
-- cashflow-pk — React/Vite frontend.
-- woo-cashflow — WordPress/WooCommerce PHP plugin.
+GitHub owner: Jajja-tech.
+- cashflow-backend: Node/Express API and SQL migrations (pending files in `/migrations`
+  are applied when the server starts).
+- cashflow-frontend: React/Vite frontend (old name: cashflow-pk).
+- woo-cashflow: WordPress/WooCommerce PHP plugin (this repo).
+- cashflow-memory: project memory. Start with its `CLAUDE.md`.
+
+## This repo
+- Tests: `./tests/run.sh` (needs PHP).
+- Shipping a version: `docs/releasing.md`. Stores are offered published GitHub releases.

@@ -123,12 +123,12 @@
 					return;
 				}
 				// success:false — the server rejected it and changed nothing.
-				say( ( res && res.data && res.data.message ) || 'CashFlow rejected the change. Nothing was recorded.', true );
+				say( ( res && res.data && res.data.message ) || 'CashFlow did not accept the change. Nothing was saved.', true );
 			} )
 			.fail( function ( xhr ) {
 				var msg = xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message;
 				say(
-					msg || 'The request failed and CashFlow did not confirm it. Reload the order and check before trying again.',
+					msg || 'We cannot tell if this was saved. It may already be saved. Reload this order and check the payments list before you add or change it again.',
 					true
 				);
 			} )
@@ -143,14 +143,39 @@
 			return;
 		}
 
+		var opener = null;
+
 		$( document ).on( 'click', '.cf-adv-open', function () {
+			opener = this;
 			$overlay.show();
+			$overlay.find( '.cf-adv-panel' ).trigger( 'focus' );
+		} );
+
+		// Tab stays inside the panel: the order form behind it is covered.
+		$overlay.on( 'keydown', function ( e ) {
+			if ( e.key !== 'Tab' ) {
+				return;
+			}
+			var $stops = $overlay.find( 'button, input, select' ).filter( ':visible:enabled' );
+			var first = $stops.get( 0 );
+			var last = $stops.get( -1 );
+			var at = document.activeElement;
+			if ( e.shiftKey && ( at === first || ! $stops.is( at ) ) ) {
+				e.preventDefault();
+				last.focus();
+			} else if ( ! e.shiftKey && at === last ) {
+				e.preventDefault();
+				first.focus();
+			}
 		} );
 
 		function close() {
 			$overlay.hide();
 			resetForm();
 			say( '' );
+			if ( opener ) {
+				opener.focus();
+			}
 		}
 
 		$( document ).on( 'click', '.cf-adv-close', close );

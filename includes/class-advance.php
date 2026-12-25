@@ -47,6 +47,9 @@ class CashFlow_Advance {
 
 	const NONCE_ACTION = 'cashflow_advance';
 
+	/** Where a connection is really made and repaired (same link as the settings page). */
+	const RECONNECT = 'Open the Integrations page in CashFlow (app.cashflow.pk/integrations) and connect this store';
+
 	/** Cached accounts list, so a brief CashFlow outage does not blank the picker. */
 	const ACCOUNTS_TRANSIENT = 'cashflow_finance_accounts';
 	const ACCOUNTS_TTL       = 600;
@@ -57,9 +60,9 @@ class CashFlow_Advance {
 	 * duplicated this logic in two places and they had already drifted apart.
 	 */
 	private static $statuses = [
-		'paid'    => [ 'label' => 'Paid',    'class' => 'cf-pay-paid'    ],
-		'partial' => [ 'label' => 'Partial', 'class' => 'cf-pay-partial' ],
-		'unpaid'  => [ 'label' => 'Unpaid',  'class' => 'cf-pay-unpaid'  ],
+		'paid'    => [ 'label' => 'Paid' ],
+		'partial' => [ 'label' => 'Partial' ],
+		'unpaid'  => [ 'label' => 'Unpaid' ],
 	];
 
 	public function __construct() {
@@ -120,8 +123,8 @@ class CashFlow_Advance {
 	 * @param string|null $read_subject When set, this call is a READ and a failure
 	 *                                  is described as a failure to LOAD that
 	 *                                  subject. Writes leave it null. The two need
-	 *                                  different words: every branch of a write's
-	 *                                  error ends in "Nothing was recorded", which
+	 *                                  different words: a write's error
+	 *                                  says what was or was not saved, which
 	 *                                  on a read tells the user a payment may have
 	 *                                  failed to save when none was ever being
 	 *                                  saved — a small lie whose obvious next move
@@ -134,14 +137,17 @@ class CashFlow_Advance {
 				'ok'     => false,
 				'status' => 0,
 				'data'   => null,
-				'error'  => 'This store is not connected to CashFlow. Connect it under CashFlow → Settings, then reload this order.',
+				'error'  => 'This store is not connected to CashFlow. ' . self::RECONNECT . ', then reload this order.',
+				'detail' => 'no connection secret',
 			];
 		}
 
 		$res = CashFlow_Plugin::api_request( $endpoint, $method, $body, $secret );
 
 		if ( empty( $res['ok'] ) ) {
-			$res['error'] = ( null === $read_subject )
+			// The technical reason goes to the Activity log, never to the owner's screen.
+			$res['detail'] = trim( 'HTTP ' . (int) ( $res['status'] ?? 0 ) . ' ' . (string) ( $res['data']['error'] ?? $res['error'] ?? '' ) );
+			$res['error']  = ( null === $read_subject )
 				? self::error_message( $res )
 				: self::read_error_message( $res, $read_subject );
 		}
@@ -149,42 +155,41 @@ class CashFlow_Advance {
 	}
 
 	/**
-	 * Turn an API failure into something a shop manager can act on.
+	 * Turn a failed WRITE into something a shop manager can act on.
 	 *
-	 * The status-0 wording is deliberate: a transport failure means we do NOT
-	 * know whether the write landed, and saying "nothing was recorded" would be
-	 * a guess presented as fact.
+	 * The first check decides whether the result is KNOWN. No answer (status 0),
+	 * a timeout or a server fault all leave a payment that may or may not have
+	 * been saved, and external_id only protects a retry of the same request, not
+	 * a person typing the money in again. So the warning comes before any error
+	 * text that arrived with the failure.
 	 */
 	private static function error_message( $res ) {
+		$status = isset( $res['status'] ) ? (int) $res['status'] : 0;
+
+		if ( 0 === $status || 408 === $status || $status >= 500 ) {
+			return 'CashFlow did not confirm this, so we cannot tell if it was saved. It may already be saved. Reload this order and check the payments list before you add or change it again.';
+		}
 		if ( ! empty( $res['data']['error'] ) ) {
 			return (string) $res['data']['error'];
 		}
-		if ( ! empty( $res['error'] ) ) {
-			return (string) $res['error'];
-		}
-
-		$status = isset( $res['status'] ) ? (int) $res['status'] : 0;
-		if ( 0 === $status ) {
-			return 'CashFlow could not be reached, so this was NOT confirmed. Reload the order and check whether it was recorded before trying again.';
-		}
 		if ( 401 === $status ) {
-			return 'CashFlow rejected this store’s connection. Reconnect under CashFlow → Settings.';
+			return 'CashFlow did not accept this store’s connection. ' . self::RECONNECT . ' again. Nothing was saved.';
 		}
 		if ( 403 === $status ) {
-			return 'CashFlow refused this request for this store.';
+			return 'CashFlow does not allow this for this store. Nothing was saved.';
 		}
 		if ( 404 === $status ) {
-			return 'CashFlow has no record of this order yet — it appears there once the order syncs. Nothing was recorded.';
+			return 'CashFlow does not have this order yet. It appears there once the order has synced. Nothing was saved.';
 		}
-		return 'CashFlow returned an unexpected error (HTTP ' . $status . '). Nothing was recorded.';
+		return 'CashFlow could not accept this. Nothing was saved.';
 	}
 
 	/**
 	 * Turn a failed READ into something a shop manager can act on.
 	 *
 	 * Deliberately not error_message(): that one speaks for a write, and none of
-	 * its reassurances ("Nothing was recorded", "check whether it was recorded
-	 * before trying again") are true — or safe — when all the user did was open a
+	 * its words ("Nothing was saved", "check the payments list before you add or
+	 * change it again") are true — or safe — when all the user did was open a
 	 * panel.
 	 *
 	 * Status is checked BEFORE the backend's own `error` string, which is the
@@ -201,13 +206,13 @@ class CashFlow_Advance {
 			return 'CashFlow could not be reached, so ' . $subject . ' could not be loaded.';
 		}
 		if ( 401 === $status ) {
-			return 'CashFlow rejected this store’s connection, so ' . $subject . ' could not be loaded. Reconnect under CashFlow → Settings.';
+			return 'CashFlow rejected this store’s connection, so ' . $subject . ' could not be loaded. ' . self::RECONNECT . ' again.';
 		}
 		if ( 403 === $status ) {
 			return 'CashFlow refused to show ' . $subject . ' for this store.';
 		}
 		if ( 404 === $status ) {
-			return 'CashFlow has no record of this order yet — it appears there once the order syncs, and advance payments can be recorded from here after that.';
+			return 'CashFlow does not have this order yet. It appears there once the order has synced, and then you can add advance payments here.';
 		}
 		if ( ! empty( $res['data']['error'] ) ) {
 			return 'CashFlow could not load ' . $subject . ': ' . (string) $res['data']['error'];
@@ -413,13 +418,9 @@ class CashFlow_Advance {
 		return html_entity_decode( wp_strip_all_tags( wc_price( $amount ) ), ENT_QUOTES, 'UTF-8' );
 	}
 
-	private static function status_badge( $key ) {
-		$s = isset( self::$statuses[ $key ] ) ? self::$statuses[ $key ] : self::$statuses['unpaid'];
-		return sprintf(
-			'<span class="cf-pay-badge %s">%s</span>',
-			esc_attr( $s['class'] ),
-			esc_html( $s['label'] )
-		);
+	private static function status_badge( $key, $args = [] ) {
+		$key = isset( self::$statuses[ $key ] ) ? $key : 'unpaid';
+		return CashFlow_Badge::html( $key, self::$statuses[ $key ]['label'], $args );
 	}
 
 	/**
@@ -500,7 +501,7 @@ class CashFlow_Advance {
 			// a known baseline behind it, so it must not be edited from. Reloading
 			// is the only way back.
 			return [
-				'message' => trim( $message . ' But the list below could NOT be refreshed from CashFlow (' . $read['error'] . '), so it is now out of date — reload the order before recording anything else. Do not re-enter what you just recorded.' ),
+				'message' => trim( $message . ' The list below could not be refreshed (' . $read['error'] . '), so it is out of date. Reload this order before you do anything else. Do not enter the same payment again.' ),
 				'stale'   => true,
 			];
 		}
@@ -541,7 +542,7 @@ class CashFlow_Advance {
 		<tr><td colspan="3" class="cf-adv-sep"></td></tr>
 		<tr>
 			<td class="label">Advance Paid
-				<span class="cf-adv-badge-slot"><?php echo wp_kses_post( self::status_badge( self::derive_status( $advance, $total ) ) ); ?></span>
+				<span class="cf-adv-badge-slot"><?php echo self::status_badge( self::derive_status( $advance, $total ) ); // phpcs:ignore WordPress.Security.EscapeOutput ?></span>
 			</td>
 			<td width="1%"></td>
 			<td class="total cf-adv-total-advance"><?php echo wp_kses_post( wc_price( $advance ) ); ?></td>
@@ -601,23 +602,23 @@ class CashFlow_Advance {
 		}
 		?>
 		<div id="cf-adv-overlay" class="cf-adv-overlay" style="display:none;">
-			<div class="cf-adv-panel" role="dialog" aria-label="Advance payments">
+			<div class="cf-adv-panel" role="dialog" aria-modal="true" aria-labelledby="cf-adv-title" tabindex="-1">
 
 				<div class="cf-adv-header">
-					<h3>Advance Payments</h3>
+					<h3 id="cf-adv-title">Advance Payments</h3>
 					<button type="button" class="button-link cf-adv-close" aria-label="Close">&times;</button>
 				</div>
 
 				<div class="cf-adv-body">
-					<p class="cf-adv-hint">Read from and recorded straight into CashFlow. The account is the payment method; each entry means money already received.</p>
+					<p class="cf-adv-hint">These payments are saved in CashFlow. Add one only when the money has already been received, and choose the account it went into.</p>
 
 					<?php if ( $read_error ) : ?>
 
 						<div class="cf-adv-notice cf-adv-notice-error"><?php echo esc_html( $read_error ); ?></div>
 						<p class="cf-adv-hint">
 							This order&rsquo;s payments could not be read, so none are shown and none can be
-							added, edited or deleted here. Nothing is wrong with the order &mdash; reload it once
-							CashFlow is reachable, or open it in CashFlow.
+							added, edited or deleted here. Nothing is wrong with the order. Reload it in a few
+							minutes, or open it in CashFlow.
 						</p>
 
 					<?php else : ?>
@@ -633,14 +634,14 @@ class CashFlow_Advance {
 							<table class="cf-adv-table">
 								<thead>
 									<tr>
-										<th>Date</th><th>Amount</th><th>Account</th><th>Txn ID</th><th>Source</th><th>Actions</th>
+										<th>Date</th><th>Amount</th><th>Account</th><th>Transaction ID</th><th>Source</th><th>Actions</th>
 									</tr>
 								</thead>
 								<tbody id="cf-adv-rows"><?php echo wp_kses_post( self::render_rows( $read['payments'], $names ) ); ?></tbody>
 							</table>
 						</div>
 
-						<p id="cf-adv-msg" class="cf-adv-msg"></p>
+						<p id="cf-adv-msg" class="cf-adv-msg" role="status" aria-live="polite"></p>
 
 						<?php if ( $blocker ) : ?>
 							<div class="cf-adv-notice cf-adv-notice-error"><?php echo esc_html( $blocker ); ?></div>
@@ -658,7 +659,7 @@ class CashFlow_Advance {
 
 								<label for="cf-adv-account">Account *</label>
 								<select id="cf-adv-account">
-									<option value="">— Select account —</option>
+									<option value="">Select account</option>
 									<?php foreach ( $accounts['accounts'] as $a ) : ?>
 										<option value="<?php echo esc_attr( $a['id'] ); ?>"><?php echo esc_html( $a['name'] ); ?></option>
 									<?php endforeach; ?>
@@ -707,18 +708,14 @@ class CashFlow_Advance {
 		$total   = (float) $order->get_total();
 		$cod     = max( 0, $total - $advance );
 
-		$tooltip = sprintf(
-			"Advance: %s\nCOD: %s\nTotal: %s",
-			self::money_text( $advance ),
-			self::money_text( $cod ),
-			self::money_text( $total )
-		);
-
-		printf(
-			'<span title="%s">%s</span>',
-			esc_attr( $tooltip ),
-			wp_kses_post( self::status_badge( self::derive_status( $advance, $total ) ) )
-		);
+		// phpcs:ignore WordPress.Security.EscapeOutput
+		echo self::status_badge( self::derive_status( $advance, $total ), [
+			'tip' => [
+				'Advance: ' . self::money_text( $advance ),
+				'COD: ' . self::money_text( $cod ),
+				'Total: ' . self::money_text( $total ),
+			],
+		] );
 	}
 
 
@@ -738,7 +735,7 @@ class CashFlow_Advance {
 			$options[ $key ] = $data['label'];
 		}
 
-		echo '<select name="cf_payment_filter" style="margin-left:8px;">';
+		echo '<select name="cf_payment_filter" aria-label="Filter by payment" style="margin-left:8px;">';
 		foreach ( $options as $val => $label ) {
 			printf(
 				'<option value="%s"%s>%s</option>',
@@ -946,7 +943,7 @@ class CashFlow_Advance {
 
 		if ( empty( $res['ok'] ) ) {
 			// Fail loudly, write nothing (Golden Rule #6).
-			CashFlow_Plugin::log( 'advance_add', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_add', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 
@@ -989,7 +986,7 @@ class CashFlow_Advance {
 		);
 
 		if ( empty( $res['ok'] ) ) {
-			CashFlow_Plugin::log( 'advance_edit', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_edit', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 
@@ -1014,7 +1011,7 @@ class CashFlow_Advance {
 		$res = self::api( '/plugin/advance-payments/' . rawurlencode( $payment_id ), 'DELETE' );
 
 		if ( empty( $res['ok'] ) ) {
-			CashFlow_Plugin::log( 'advance_delete', 'order', $order->get_id(), 'error', $res['error'] );
+			CashFlow_Plugin::log( 'advance_delete', 'order', $order->get_id(), 'error', $res['error'] . ' (' . $res['detail'] . ')' );
 			wp_send_json_error( [ 'message' => $res['error'] ], 502 );
 		}
 

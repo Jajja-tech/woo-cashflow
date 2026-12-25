@@ -1,6 +1,4 @@
-/* CashFlow Sync v4 — Admin JS
-   Behaviour is unchanged from v3; only the visual bits (emoji → inline Lucide
-   SVG icons, matching the app design system) differ. All action IDs/hooks kept. */
+/* CashFlow Sync: the plugin's own page. */
 (function($) {
     'use strict';
 
@@ -14,7 +12,6 @@
     const IC = {
         check: svg('<path d="M20 6 9 17l-5-5"/>'),
         x:     svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
-        ok:    svg('<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>'),
         err:   svg('<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>'),
     };
     // Brand loader — SVG port of the app's CascadeLoader (mirrors cf_logo() in
@@ -33,7 +30,7 @@
 
     // ── Helpers ────────────────────────────────────────────────────
     function msg(el, html, type) {
-        $(el).attr('class', 'cf-msg ' + type).html(html).css('display', 'flex').show();
+        $(el).attr('class', 'cf-msg ' + type).html(html);
     }
 
     function setBtn(btn, loading, text) {
@@ -50,25 +47,35 @@
     function ajax(action, data, onOk, onErr) {
         return $.post(ajaxUrl, { action, nonce, ...data })
             .done(r => r.success ? onOk(r.data) : onErr && onErr(r.data?.message || 'Error'))
-            .fail(() => onErr && onErr('Network error'));
+            .fail(() => onErr && onErr('no answer from this website'));
     }
 
     function esc(s) {
         return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     }
 
-    // ── Tabs (app ScrollableTabs behaviour) ────────────────────────
-    $('.cf-tab').on('click', function() {
-        const t = $(this).data('tab');
-        $('.cf-tab').removeClass('is-active');
-        $(this).addClass('is-active');
+    // ── Tabs ───────────────────────────────────────────────────────
+    let logLoaded = false;
+    function openTab(tab) {
+        $('.cf-tab').removeClass('is-active').attr({ 'aria-selected': 'false', tabindex: '-1' });
+        $(tab).addClass('is-active').attr('aria-selected', 'true').removeAttr('tabindex');
         $('.cf-panel').removeClass('is-active');
-        $('.cf-panel[data-panel="' + t + '"]').addClass('is-active');
+        $('#' + $(tab).attr('aria-controls')).addClass('is-active');
+        if ($(tab).data('tab') === 'activity' && !logLoaded) loadLog();
+    }
+    $('.cf-tab').on('click', function() { openTab(this); }).on('keydown', function(e) {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const $tabs = $('.cf-tab');
+        const next = $tabs.get(($tabs.index(this) + step + $tabs.length) % $tabs.length);
+        next.focus();
+        openTab(next);
     });
 
     // ── Disconnect ─────────────────────────────────────────────────
     $('#cf-disconnect-btn').on('click', function() {
-        if (!confirm('Disconnect this store locally? You can reconnect from the CashFlow app.')) return;
+        if (!confirm('Disconnect this site from CashFlow? Order and product updates stop until you connect it again from the Integrations page in CashFlow.')) return;
         setBtn(this, true, 'Disconnecting…');
         ajax('cashflow_disconnect', {},
             () => location.reload(),
@@ -76,52 +83,32 @@
         );
     });
 
-    // ── Save settings ──────────────────────────────────────────────
-    $('#cf-save-settings-btn').on('click', function() {
-        const data = {};
-        $('.cf-toggle input[type=checkbox]').each(function() {
-            data[$(this).attr('name')] = $(this).is(':checked') ? 1 : 0;
-        });
-        setBtn(this, true, 'Saving…');
-        ajax('cashflow_save_settings', data,
-            () => {
-                const el = document.getElementById('cf-settings-msg');
-                if (el) {
-                    el.innerHTML = IC.check + ' Saved';
-                    el.style.display = 'inline-flex';
-                    el.style.color = '#16a34a';
-                    setTimeout(() => { el.style.display = 'none'; }, 2500);
-                }
-                setBtn(this, false);
-            },
-            (e) => { msg('#cf-settings-msg', IC.err + ` ${esc(e)}`, 'err'); setBtn(this, false); }
-        );
-    });
-
-    // ── Sync log ───────────────────────────────────────────────────
-    $('#cf-load-log-btn').on('click', function() {
-        setBtn(this, true, 'Loading…');
+    // ── Activity ───────────────────────────────────────────────────
+    function loadLog() {
+        const btn = document.getElementById('cf-load-log-btn');
+        setBtn(btn, true, 'Loading…');
         ajax('cashflow_get_sync_log', {},
             (d) => {
+                logLoaded = true;
+                setBtn(btn, false);
                 const logs = d.logs || [];
                 if (!logs.length) {
-                    $('#cf-log-container').html('<p class="cf-log-empty">No sync events yet.</p>');
-                    setBtn(this, false); return;
+                    $('#cf-log-container').removeAttr('class').html('<p class="cf-log-empty">Nothing has happened yet.</p>');
+                    return;
                 }
-                let t = '<table class="cf-log-table"><thead><tr><th>Event</th><th>Type</th><th>ID</th><th>Status</th><th>Message</th><th>Time</th></tr></thead><tbody>';
-                logs.forEach(l => {
-                    const ok = l.status === 'success';
-                    const badge = ok
-                        ? `<span class="cf-log-ok">${IC.check} ${esc(l.status)}</span>`
-                        : `<span class="cf-log-err">${IC.x} ${esc(l.status)}</span>`;
-                    t += `<tr><td>${esc(l.event_type)}</td><td>${esc(l.object_type)}</td><td>${esc(l.object_id)}</td><td>${badge}</td><td>${esc(l.message||'—')}</td><td style="color:var(--muted);white-space:nowrap">${esc(l.created_at)}</td></tr>`;
-                });
-                t += '</tbody></table>';
-                $('#cf-log-container').html(t);
-                setBtn(this, false);
+                const rows = logs.map(l =>
+                    `<tr><td class="cf-log-time">${esc(l.time)}</td><td>${esc(l.event)}</td><td class="cf-log-time">${esc(l.item)}</td>` +
+                    `<td><span class="cf-badge cf-badge-${l.ok ? 'success' : 'danger'}">${l.ok ? IC.check : IC.x} ${l.ok ? 'Done' : 'Problem'}</span></td>` +
+                    `<td>${esc(l.message)}</td></tr>`).join('');
+                $('#cf-log-container').removeAttr('class').html('<div class="cf-table-wrap" tabindex="0" role="region" aria-label="Activity"><table class="cf-log-table"><thead><tr>' +
+                    '<th>When</th><th>What happened</th><th>For</th><th>Result</th><th>Details</th></tr></thead><tbody>' + rows + '</tbody></table></div>');
             },
-            (e) => { $('#cf-log-container').html(`<p style="color:var(--err)">${esc(e)}</p>`); setBtn(this, false); }
+            (e) => {
+                setBtn(btn, false);
+                msg('#cf-log-container', IC.err + ` <p>The activity list did not load: ${esc(e)}. Press Refresh to try again.</p>`, 'err');
+            }
         );
-    });
+    }
+    $('#cf-load-log-btn').on('click', loadLog);
 
 })(jQuery);

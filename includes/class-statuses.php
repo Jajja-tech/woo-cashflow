@@ -9,7 +9,7 @@ defined( 'ABSPATH' ) || exit;
  *
  * Responsibilities:
  *  - Register custom statuses (booked, shipped, returned) with WordPress/WooCommerce
- *  - Badge colours + WooCommerce font icons in WC admin orders list
+ *  - Badge with word and icon in WC admin orders list (colours: CashFlow_Badge)
  *  - Action buttons per row, flow-aware (only allowed next statuses shown)
  *  - Bulk actions for custom statuses
  *  - Paid-status and analytics declarations
@@ -22,8 +22,6 @@ class CashFlow_Statuses {
      *
      * type     'core' = built-in WC, no registration needed
      *          'custom' = must be registered via register_post_status()
-     * color_bg  Badge/button background hex
-     * color_text Badge/button text + border hex
      * glyph    WooCommerce font unicode codepoint for badge + action button icon
      * paid     Whether WC treats this status as paid
      * next     Allowed transition targets (slugs, no wc- prefix)
@@ -33,8 +31,6 @@ class CashFlow_Statuses {
             'label'      => 'Pending payment',
             'description'=> 'Order is awaiting payment. Do not change the status until payment is received.',
             'type'       => 'core',
-            'color_bg'   => '#f8dda7',
-            'color_text' => '#94660c',
             'glyph'      => 'e604',
             'paid'       => false,
             'next'       => [ 'processing', 'on-hold', 'cancelled' ],
@@ -43,8 +39,6 @@ class CashFlow_Statuses {
             'label'      => 'On hold',
             'description'=> 'Order is on hold. Awaiting confirmation or manual review.',
             'type'       => 'core',
-            'color_bg'   => '#f8dda7',
-            'color_text' => '#94660c',
             'glyph'      => 'e033',
             'paid'       => false,
             'next'       => [ 'processing', 'cancelled' ],
@@ -53,8 +47,6 @@ class CashFlow_Statuses {
             'label'      => 'Processing',
             'description'=> 'Order confirmed, stock reduced, order is being processed.',
             'type'       => 'core',
-            'color_bg'   => '#dd9933',
-            'color_text' => '#ffffff',
             'glyph'      => 'e011',
             'paid'       => false,
             'next'       => [ 'booked', 'cancelled' ],
@@ -63,8 +55,6 @@ class CashFlow_Statuses {
             'label'      => 'Booked',
             'description'=> 'Order booked with courier, awaiting dispatch.',
             'type'       => 'custom',
-            'color_bg'   => '#2d66b1',
-            'color_text' => '#ffffff',
             'glyph'      => 'e006',
             'paid'       => true,
             'next'       => [ 'shipped', 'cancelled' ],
@@ -73,18 +63,14 @@ class CashFlow_Statuses {
             'label'      => 'Shipped',
             'description'=> 'Order dispatched and on its way to the customer.',
             'type'       => 'custom',
-            'color_bg'   => '#2d66b1',
-            'color_text' => '#ffffff',
             'glyph'      => 'e01a',
             'paid'       => true,
             'next'       => [ 'completed', 'failed', 'returned' ],
         ],
         'failed' => [
             'label'      => 'Failed',
-            'description'=> 'Order failed to be delivered. Awaiting menual reattempt.',
+            'description'=> 'Order failed to be delivered. Awaiting manual reattempt.',
             'type'       => 'core',
-            'color_bg'   => '#eba3a3',
-            'color_text' => '#761919',
             'glyph'      => 'e016',
             'paid'       => false,
             'next'       => [ 'shipped', 'returned' ],
@@ -93,8 +79,6 @@ class CashFlow_Statuses {
             'label'      => 'Returned',
             'description'=> 'Order returned by customer. Awaiting manual review and refund decision.',
             'type'       => 'custom',
-            'color_bg'   => '#eba3a3',
-            'color_text' => '#761919',
             'glyph'      => 'e014',
             'paid'       => true,
             'next'       => [ 'pending', 'refunded' ],
@@ -103,8 +87,6 @@ class CashFlow_Statuses {
             'label'      => 'Completed',
             'description'=> 'Order completed successfully. No further action required.',
             'type'       => 'core',
-            'color_bg'   => '#81d742',
-            'color_text' => '#ffffff',
             'glyph'      => 'e015',
             'paid'       => true,
             'next'       => [ 'refunded' ],
@@ -113,8 +95,6 @@ class CashFlow_Statuses {
             'label'      => 'Refunded',
             'description'=> 'Order refunded to the customer.',
             'type'       => 'core',
-            'color_bg'   => '#e5e5e5',
-            'color_text' => '#777777',
             'glyph'      => 'e012',
             'paid'       => false,
             'next'       => [],
@@ -123,8 +103,6 @@ class CashFlow_Statuses {
             'label'      => 'Cancelled',
             'description'=> 'Order cancelled by customer or admin.',
             'type'       => 'core',
-            'color_bg'   => '#eba3a3',
-            'color_text' => '#761919',
             'glyph'      => 'e013',
             'paid'       => false,
             'next'       => [],
@@ -133,8 +111,6 @@ class CashFlow_Statuses {
             'label'      => 'Draft',
             'description'=> 'Order is a draft and not yet submitted.',
             'type'       => 'core',
-            'color_bg'   => '#e5e5e5',
-            'color_text' => '#777777',
             'glyph'      => 'e603',
             'paid'       => false,
             'next'       => [ 'pending' ],
@@ -228,12 +204,9 @@ class CashFlow_Statuses {
     // ════════════════════════════════════════════════════════════════════
 
     /**
-     * Outputs all badge and action button CSS in a single <style> block.
+     * Outputs the status badge and action button CSS in a single <style> block.
      * Runs on admin_head so styles are present before the browser renders,
      * preventing the flash of WC default styles.
-     *
-     * Glyphs are stored on each status in STATUSES['glyph'] — single source
-     * of truth, shared by both badge and button rules.
      */
     public function admin_css() {
         global $pagenow;
@@ -241,58 +214,28 @@ class CashFlow_Statuses {
                   || ( $pagenow === 'admin.php' && isset( $_GET['page'] )     && $_GET['page']      === 'wc-orders'   );
         if ( ! $is_orders ) return;
 
-        // ── Badge base styles ──────────────────────────────────────────
+        // WooCommerce's own label stays, so a status can be read without hovering
+        // (there is no hover on a phone). Ours adds the icon and the colours.
         $css = '
-.widefat .column-order_status .order-status,
-.woocommerce_page_wc-orders .order-status {
-    position: relative !important;
-    padding: 0 !important;
-    text-indent: -9999px !important;
-    background: transparent !important;
-    border: 0 !important;
-    font-size: 2em !important;
-    line-height: 1 !important;
-    vertical-align: text-top !important;
-    display: inline-block !important;
+.order-status { white-space:normal !important; line-height:1.4 !important; padding:4px 0; }
+.order-status::before, a.button[class*="wc-action-button-"]::after {
+    font-family:"WooCommerce" !important; font-weight:normal !important; font-variant:normal;
+    text-transform:none; -webkit-font-smoothing:antialiased;
 }
-.widefat .column-order_status .order-status::after,
-.woocommerce_page_wc-orders .order-status::after {
-    font-family: "WooCommerce" !important;
-    speak: none !important;
-    font-weight: normal !important;
-    font-variant: normal !important;
-    text-transform: none !important;
-    -webkit-font-smoothing: antialiased !important;
-    margin: 0 !important;
-    text-indent: 0 !important;
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    text-align: center !important;
-    width: 100% !important;
-}
+.order-status::before { flex-shrink:0; align-self:center; margin-left:.7em; font-size:1.15em; line-height:1; }
+.order-status > span { margin:0 .8em 0 .45em !important; overflow:visible !important; }
 ';
-        // ── Per-status rules (badge + action button in one loop) ───────
         foreach ( self::STATUSES as $slug => $data ) {
-            $bg    = sanitize_hex_color( $data['color_bg'] );
-            $text  = sanitize_hex_color( $data['color_text'] );
-            $glyph = $data['glyph'];
-            $s     = esc_attr( $slug );
-
-            if ( ! $bg || ! $text ) continue;
-
-            // Badge colour + glyph — use $bg as icon color (background is transparent, icon matches the status colour)
             $css .= sprintf(
-                '.order-status.status-%1$s { color:%2$s !important; background-color:transparent !important; border:0 !important; }' . "\n" .
-                '.order-status.status-%1$s::after { content:"\\%3$s" !important; color:%2$s !important; }' . "\n",
-                $s, $bg, $glyph
-            );
-
-            // Action button colour + glyph (font-family needed for custom statuses WC doesn't know)
-            $css .= sprintf(
-                '.wc-action-button-%1$s { background-color:%2$s !important; color:%3$s !important; border-color:%3$s !important; }' . "\n" .
-                '.wc-action-button-%1$s::after { font-family:"WooCommerce" !important; content:"\\%4$s" !important; color:%3$s !important; font-weight:normal !important; speak:none !important; -webkit-font-smoothing:antialiased !important; }' . "\n",
-                $s, $bg, $text, $glyph
+                '.order-status.status-%1$s { color:%2$s !important; background:%3$s !important; border-color:%4$s !important; }' . "\n" .
+                '.order-status.status-%1$s::before { content:"\\%5$s"; }' . "\n" .
+                '.wc-action-button-%1$s { color:%2$s !important; background:%3$s !important; border-color:%4$s !important; }' . "\n" .
+                '.wc-action-button-%1$s::after { content:"\\%5$s" !important; }' . "\n",
+                esc_attr( $slug ),
+                CashFlow_Badge::text_color( $slug ),
+                CashFlow_Badge::background( $slug ),
+                CashFlow_Badge::border( $slug ),
+                $data['glyph']
             );
         }
 
@@ -426,8 +369,8 @@ class CashFlow_Statuses {
                 'wc_key'     => 'wc-' . $slug,
                 'label'      => $data['label'],
                 'type'       => $data['type'],
-                'color_bg'   => $data['color_bg'],
-                'color_text' => $data['color_text'],
+                'color_bg'   => CashFlow_Badge::background( $slug ),
+                'color_text' => CashFlow_Badge::text_color( $slug ),
                 'glyph'      => $data['glyph'],
                 'paid'       => $data['paid'],
                 'next'       => $data['next'],

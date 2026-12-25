@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name: Woo Sync For Cashflow.pk
+ * Plugin Name: CashFlow Sync
  * Plugin URI:  https://cashflow.pk
- * Description: Secure bi-directional sync — WooCommerce ↔ CashFlow.pk. One-click setup with store ownership verification.
- * Version:     6.12.0
+ * Description: Keeps your orders, products and courier details the same in WooCommerce and CashFlow.pk.
+ * Version:     6.13.0
  * Update URI:  https://github.com/Jajja-tech/woo-cashflow
  * Author:      CashFlow.pk
  * Author URI:  https://cashflow.pk
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────
-define( 'CASHFLOW_VERSION',    '6.12.0' );
+define( 'CASHFLOW_VERSION',    '6.13.0' );
 define( 'CASHFLOW_PLUGIN_FILE', __FILE__ );
 define( 'CASHFLOW_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CASHFLOW_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
@@ -139,6 +139,7 @@ class CashFlow_Plugin {
             $files = [
                 'admin/class-admin.php',
                 'includes/class-security.php',
+                'includes/class-badge.php',
                 'includes/class-prefix.php',
                 'includes/class-statuses.php',
                 'includes/class-webhooks.php',
@@ -165,8 +166,11 @@ class CashFlow_Plugin {
                 }
             }
 
+            self::remove_retired_settings();
+
             // Boot each module safely
             $modules = [
+                'CashFlow_Badge',
                 'CashFlow_Statuses',
                 'CashFlow_Admin',
                 'CashFlow_Webhooks',
@@ -256,9 +260,24 @@ class CashFlow_Plugin {
             'connected'         => false,
             'connected_at'      => '',
             'store_url'         => '',
-            'sync_courier_meta' => true,
-            'bidirectional'     => true,
         ] );
+    }
+
+    /** The two old Sync Settings switches, which nothing ever read. */
+    const RETIRED_SETTINGS = [ 'sync_courier_meta', 'bidirectional' ];
+
+    /**
+     * Drops what older versions stored for them. Runs on every boot, like the
+     * catalogue table upgrade, because an auto-update never fires the
+     * activation hook. It writes only while there is something to remove.
+     */
+    public static function remove_retired_settings() {
+        $stored = get_option( CASHFLOW_OPTION_KEY, [] );
+        if ( ! is_array( $stored ) ) { return; }
+        $kept = array_diff_key( $stored, array_flip( self::RETIRED_SETTINGS ) );
+        if ( count( $kept ) !== count( $stored ) ) {
+            update_option( CASHFLOW_OPTION_KEY, $kept );
+        }
     }
 
     public static function save_settings( $data ) {

@@ -24,13 +24,20 @@ class CashFlow_Meta {
         'lost'             => [ 'label' => 'Lost',             'badge' => 'cf-badge-lost',       'raw' => [ 'lost',             'Lost'                              ] ],
     ];
 
+    // The names CashFlow itself sends (cashflow-backend couriers/displayName.js).
+    // They are the option values, so a courier CashFlow saved is always found.
     private static $couriers = [
-        ''             => '— Select Courier —',
-        'PostEx'       => 'PostEx',
-        'Leopards'     => 'Leopards Courier',
-        'TCS'          => 'TCS Courier',
-        'Trax'         => 'Trax',
-        'MNP'          => 'MNP',
+        'PostEx'        => 'PostEx',
+        'Leopards'      => 'Leopards Courier',
+        'TCS'           => 'TCS Courier',
+        'Trax'          => 'Trax',
+        'M&P'           => 'M&P',
+        'Pakistan Post' => 'Pakistan Post',
+    ];
+
+    // What this box itself saved for two of them before it used those names.
+    private static $old_courier_names = [
+        'MNP'          => 'M&P',
         'PakistanPost' => 'Pakistan Post',
     ];
 
@@ -57,6 +64,16 @@ class CashFlow_Meta {
         return isset( self::$statuses[ $normalized ] ) ? $normalized : ( $raw ? $normalized : 'unassigned' );
     }
 
+
+    private static function courier_name( $raw ) {
+        $raw = trim( (string) $raw );
+        return self::$old_courier_names[ $raw ] ?? $raw;
+    }
+
+    private static function courier_label( $raw ) {
+        $name = self::courier_name( $raw );
+        return self::$couriers[ $name ] ?? $name;
+    }
 
     public function __construct() {
         add_action( 'add_meta_boxes',                                      [ $this, 'add_courier_meta_box'     ]       );
@@ -98,17 +115,25 @@ class CashFlow_Meta {
         $order = $this->get_order( $post_or_order );
         if ( ! $order ) return;
 
-        $courier_name    = $order->get_meta( '_cashflow_courier_name' );
+        $courier_name    = self::courier_name( $order->get_meta( '_cashflow_courier_name' ) );
         $tracking_number = $order->get_meta( '_cashflow_tracking_number' );
         $courier_status  = $order->get_meta( '_cashflow_courier_status' );
+
+        $options = [ '' => 'No courier' ] + self::$couriers;
+        if ( ! isset( $options[ $courier_name ] ) ) {
+            // A courier this version does not know stays selectable, or Update would blank it.
+            $options[ $courier_name ] = $courier_name;
+        }
 
         wp_nonce_field( 'cashflow_save_meta', 'cashflow_meta_nonce' );
         ?>
         <div class="cashflow-meta-box">
+            <input type="hidden" name="_cashflow_courier_name_shown" value="<?php echo esc_attr( $courier_name ); ?>">
+            <input type="hidden" name="_cashflow_tracking_number_shown" value="<?php echo esc_attr( $tracking_number ); ?>">
             <p>
                 <label><strong>Courier</strong></label><br>
                 <select name="_cashflow_courier_name" style="width:100%;margin-top:4px">
-                    <?php foreach ( self::$couriers as $val => $label ) {
+                    <?php foreach ( $options as $val => $label ) {
                         printf( '<option value="%s"%s>%s</option>', esc_attr( $val ), selected( $courier_name, $val, false ), esc_html( $label ) );
                     } ?>
                 </select>
@@ -145,24 +170,52 @@ class CashFlow_Meta {
     // SAVE
     // ════════════════════════════════════════════════════════════════
 
+    private static function posted( $key ) {
+        return isset( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) : '';
+    }
+
+    /**
+     * Saves only what the person changed in the box. CashFlow writes these same
+     * three fields, so an untouched box must leave them alone: rewriting them on
+     * every Update turned Delivered orders back to Booked.
+     */
     public function save_courier_meta( $order_id ) {
         if ( ! isset( $_POST['cashflow_meta_nonce'] ) ) return;
         if ( ! wp_verify_nonce( $_POST['cashflow_meta_nonce'], 'cashflow_save_meta' ) ) return;
 
+        // The box also posts what it showed. Without that there is no telling an
+        // edit from a value CashFlow changed while the page was open.
+        if ( ! isset( $_POST['_cashflow_courier_name_shown'], $_POST['_cashflow_tracking_number_shown'] ) ) return;
+
+        $courier         = self::posted( '_cashflow_courier_name' );
+        $tracking        = self::posted( '_cashflow_tracking_number' );
+        $courier_edited  = $courier !== self::posted( '_cashflow_courier_name_shown' );
+        $tracking_edited = $tracking !== self::posted( '_cashflow_tracking_number_shown' );
+        if ( ! $courier_edited && ! $tracking_edited ) return;
+
         $order = wc_get_order( $order_id );
         if ( ! $order ) return;
 
-        $courier_name    = sanitize_text_field( wp_unslash( $_POST['_cashflow_courier_name']    ?? '' ) );
-        $tracking_number = sanitize_text_field( wp_unslash( $_POST['_cashflow_tracking_number'] ?? '' ) );
+        $old_courier  = self::courier_name( $order->get_meta( '_cashflow_courier_name' ) );
+        $old_tracking = trim( (string) $order->get_meta( '_cashflow_tracking_number' ) );
+        if ( ! $courier_edited )  $courier  = $old_courier;
+        if ( ! $tracking_edited ) $tracking = $old_tracking;
 
-        if ( empty( $courier_name ) )        $courier_status = 'unassigned';
-        elseif ( empty( $tracking_number ) ) $courier_status = 'unbooked';
-        else                                 $courier_status = 'booked';
+        if ( $courier_edited )  $order->update_meta_data( '_cashflow_courier_name',    $courier  );
+        if ( $tracking_edited ) $order->update_meta_data( '_cashflow_tracking_number', $tracking );
 
-        $order->update_meta_data( '_cashflow_courier_name',    $courier_name    );
-        $order->update_meta_data( '_cashflow_tracking_number', $tracking_number );
-        $order->update_meta_data( '_cashflow_courier_status',  $courier_status  );
+        // A different courier, or a tracking number added or removed, is a new
+        // booking state. Correcting a number is not, so its status stays.
+        if ( $courier !== $old_courier || ( '' === $tracking ) !== ( '' === $old_tracking ) ) {
+            $order->update_meta_data( '_cashflow_courier_status', self::booking_state( $courier, $tracking ) );
+        }
         $order->save();
+    }
+
+    /** The status of an order nobody has reported a courier status for. */
+    private static function booking_state( $courier, $tracking ) {
+        if ( '' === $courier ) return 'unassigned';
+        return '' === $tracking ? 'unbooked' : 'booked';
     }
 
 
@@ -225,12 +278,10 @@ class CashFlow_Meta {
 
         // Derive if empty
         if ( empty( $raw ) ) {
-            if ( empty( $courier ) )      $raw = 'unassigned';
-            elseif ( empty( $tracking ) ) $raw = 'unbooked';
-            else                          $raw = 'booked';
+            $raw = self::booking_state( $courier, $tracking );
         }
 
-        $courier_label = ! empty( $courier ) ? ( self::$couriers[ $courier ] ?? $courier ) : '';
+        $courier_label = ! empty( $courier ) ? self::courier_label( $courier ) : '';
         $display_label = $courier_label ?: 'Unassigned';
         $status_label  = self::status_label( $raw );
         $badge_class   = self::status_badge( $raw );
@@ -274,7 +325,6 @@ class CashFlow_Meta {
 
         // Courier options
         foreach ( self::$couriers as $val => $label ) {
-            if ( $val === '' ) continue;
             $options[ $val ] = $label;
         }
 
@@ -304,8 +354,8 @@ class CashFlow_Meta {
         } else {
             $args['meta_query'][] = [
                 'key'     => '_cashflow_courier_name',
-                'value'   => $filter,
-                'compare' => '=',
+                'value'   => array_merge( [ $filter ], array_keys( self::$old_courier_names, $filter, true ) ),
+                'compare' => 'IN',
             ];
         }
 

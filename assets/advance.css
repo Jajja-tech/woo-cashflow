@@ -3,22 +3,6 @@
  * Loaded only on the WooCommerce order screens by CashFlow_Advance::enqueue_assets().
  */
 
-/* ── Status badge — one definition, used by the totals row and the list column ── */
-.cf-pay-badge {
-	display: inline-block;
-	padding: 3px 8px;
-	border-radius: 4px;
-	font-size: 11px;
-	font-weight: 700;
-	line-height: 1.5;
-	text-transform: uppercase;
-	letter-spacing: 0.4px;
-	white-space: nowrap;
-}
-.cf-pay-paid    { background: #d1e7dd; color: #0a3622; }
-.cf-pay-partial { background: #fff3cd; color: #856404; }
-.cf-pay-unpaid  { background: #f1f1f1; color: #777;    }
-
 /* ── Totals rows ── */
 .cf-adv-sep {
 	padding: 0 !important;
@@ -56,7 +40,7 @@
 .cf-adv-close {
 	font-size: 22px;
 	line-height: 1;
-	color: #666;
+	color: #4b5563;
 	text-decoration: none;
 	cursor: pointer;
 }
@@ -67,7 +51,7 @@
 }
 .cf-adv-hint {
 	margin: 0 0 14px;
-	color: #666;
+	color: #4b5563;
 	font-size: 12px;
 }
 
@@ -106,14 +90,14 @@
 	white-space: nowrap;
 }
 .cf-adv-empty td {
-	color: #777;
+	color: #4b5563;
 	font-style: italic;
 	text-align: center;
 	padding: 18px 10px;
 }
 .cf-adv-row-actions { white-space: nowrap; }
 .cf-adv-row-actions .button { margin-right: 4px; }
-.cf-adv-delete { color: #d63638; }
+.button.cf-adv-delete { color: #b91c1c; }
 
 /* ── Form ── */
 .cf-adv-form {
@@ -142,11 +126,12 @@
 	margin-top: 16px;
 	flex-wrap: wrap;
 }
-.cf-adv-msg { font-size: 12px; }
-/* Keeps the always-present slot from reserving blank space when there is nothing to say. */
-.cf-adv-msg:empty { display: none; }
-.cf-adv-msg-ok    { color: #0a3622; }
-.cf-adv-msg-error { color: #d63638; font-weight: 600; }
+.cf-adv-panel:focus { outline: none; }
+.cf-adv-msg { font-size: 13px; }
+/* No blank gap while empty. Not display:none, or a screen reader misses the first message. */
+.cf-adv-msg:empty { margin: 0; }
+.cf-adv-msg-ok    { color: #15803d; }
+.cf-adv-msg-error { color: #b91c1c; font-weight: 600; }
 
 .cf-adv-busy { opacity: 0.6; pointer-events: none; }
 

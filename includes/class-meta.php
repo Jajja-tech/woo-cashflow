@@ -7,21 +7,23 @@ defined( 'ABSPATH' ) || exit;
  */
 class CashFlow_Meta {
 
-    // Single source of truth for all status data
+    // Every courier status word CashFlow sends, with the spellings stored for it.
+    // Its colour comes from CashFlow_Badge.
     private static $statuses = [
-        'unassigned'       => [ 'label' => 'Unassigned',       'badge' => 'cf-badge-unassigned', 'raw' => [ 'unassigned',      'Unassigned'                        ] ],
-        'unbooked'         => [ 'label' => 'Unbooked',         'badge' => 'cf-badge-unbooked',   'raw' => [ 'unbooked',         'Unbooked'                          ] ],
-        'booked'           => [ 'label' => 'Booked',           'badge' => 'cf-badge-booked',     'raw' => [ 'booked',           'Booked'                            ] ],
-        'picked_up'        => [ 'label' => 'Picked Up',        'badge' => 'cf-badge-picked-up',  'raw' => [ 'picked_up',        'Picked up',        'Picked Up'      ] ],
-        'in_transit'       => [ 'label' => 'In Transit',       'badge' => 'cf-badge-transit',    'raw' => [ 'in_transit',       'In transit',       'In Transit'     ] ],
-        'out_for_delivery' => [ 'label' => 'Out for Delivery', 'badge' => 'cf-badge-ofd',        'raw' => [ 'out_for_delivery', 'Out for delivery',  'Out for Delivery'] ],
-        'attempted'        => [ 'label' => 'Attempted',        'badge' => 'cf-badge-attempted',  'raw' => [ 'attempted',        'Attempted'                         ] ],
-        'held'             => [ 'label' => 'Held',             'badge' => 'cf-badge-held',       'raw' => [ 'held',             'Held'                              ] ],
-        'delivered'        => [ 'label' => 'Delivered',        'badge' => 'cf-badge-delivered',  'raw' => [ 'delivered',        'Delivered'                         ] ],
-        'returning'        => [ 'label' => 'Returning',        'badge' => 'cf-badge-returning',  'raw' => [ 'returning',        'Returning'                         ] ],
-        'returned'         => [ 'label' => 'Returned',         'badge' => 'cf-badge-returned',   'raw' => [ 'returned',         'Returned'                          ] ],
-        'cancelled'        => [ 'label' => 'Cancelled',        'badge' => 'cf-badge-cancelled',  'raw' => [ 'cancelled',        'Cancelled'                         ] ],
-        'lost'             => [ 'label' => 'Lost',             'badge' => 'cf-badge-lost',       'raw' => [ 'lost',             'Lost'                              ] ],
+        'unassigned'       => [ 'label' => 'Unassigned',       'raw' => [ 'unassigned', 'Unassigned' ] ],
+        'unbooked'         => [ 'label' => 'Unbooked',         'raw' => [ 'unbooked', 'Unbooked' ] ],
+        'pending'          => [ 'label' => 'Pending',          'raw' => [ 'pending', 'Pending' ] ],
+        'booked'           => [ 'label' => 'Booked',           'raw' => [ 'booked', 'Booked' ] ],
+        'picked_up'        => [ 'label' => 'Picked Up',        'raw' => [ 'picked_up', 'Picked up', 'Picked Up' ] ],
+        'in_transit'       => [ 'label' => 'In Transit',       'raw' => [ 'in_transit', 'In transit', 'In Transit' ] ],
+        'out_for_delivery' => [ 'label' => 'Out for Delivery', 'raw' => [ 'out_for_delivery', 'Out for delivery', 'Out for Delivery' ] ],
+        'attempted'        => [ 'label' => 'Attempted',        'raw' => [ 'attempted', 'Attempted' ] ],
+        'held'             => [ 'label' => 'Held',             'raw' => [ 'held', 'Held' ] ],
+        'delivered'        => [ 'label' => 'Delivered',        'raw' => [ 'delivered', 'Delivered' ] ],
+        'returning'        => [ 'label' => 'Returning',        'raw' => [ 'returning', 'Returning' ] ],
+        'returned'         => [ 'label' => 'Returned',         'raw' => [ 'returned', 'Returned' ] ],
+        'cancelled'        => [ 'label' => 'Cancelled',        'raw' => [ 'cancelled', 'Cancelled' ] ],
+        'lost'             => [ 'label' => 'Lost',             'raw' => [ 'lost', 'Lost' ] ],
     ];
 
     // The names CashFlow itself sends (cashflow-backend couriers/displayName.js).
@@ -49,21 +51,17 @@ class CashFlow_Meta {
         return self::$statuses[ $key ]['label'] ?? ucfirst( str_replace( '_', ' ', $key ) );
     }
 
-    private static function status_badge( $key ) {
-        $key = self::normalize_status_key( $key );
-        return self::$statuses[ $key ]['badge'] ?? 'cf-badge-unassigned';
-    }
-
     private static function status_raw_values( $key ) {
         return self::$statuses[ $key ]['raw'] ?? [ $key ];
     }
 
-    // Normalize raw DB value → snake_case key
     private static function normalize_status_key( $raw ) {
-        $normalized = strtolower( str_replace( ' ', '_', trim( $raw ) ) );
-        return isset( self::$statuses[ $normalized ] ) ? $normalized : ( $raw ? $normalized : 'unassigned' );
+        return CashFlow_Badge::key( $raw ) ?: 'unassigned';
     }
 
+    private static function badge( $raw, $args = [] ) {
+        return CashFlow_Badge::html( self::normalize_status_key( $raw ), self::status_label( $raw ), $args );
+    }
 
     private static function courier_name( $raw ) {
         $raw = trim( (string) $raw );
@@ -86,7 +84,6 @@ class CashFlow_Meta {
         add_action( 'woocommerce_order_list_table_restrict_manage_orders', [ $this, 'render_courier_filter' ]       );
         add_filter( 'woocommerce_order_query_args',                        [ $this, 'apply_courier_filter'  ]       );
 
-        add_action( 'admin_head',   [ $this, 'admin_styles'  ] );
         add_action( 'admin_footer', [ $this, 'admin_scripts' ] );
     }
 
@@ -103,7 +100,7 @@ class CashFlow_Meta {
 
         add_meta_box(
             'cashflow_courier_meta',
-            'CashFlow — Courier Info',
+            'CashFlow courier',
             [ $this, 'render_courier_meta_box' ],
             $screen,
             'side',
@@ -131,35 +128,25 @@ class CashFlow_Meta {
             <input type="hidden" name="_cashflow_courier_name_shown" value="<?php echo esc_attr( $courier_name ); ?>">
             <input type="hidden" name="_cashflow_tracking_number_shown" value="<?php echo esc_attr( $tracking_number ); ?>">
             <p>
-                <label><strong>Courier</strong></label><br>
-                <select name="_cashflow_courier_name" style="width:100%;margin-top:4px">
+                <label for="cf-courier-name"><strong>Courier</strong></label><br>
+                <select id="cf-courier-name" name="_cashflow_courier_name" style="width:100%;margin-top:4px">
                     <?php foreach ( $options as $val => $label ) {
                         printf( '<option value="%s"%s>%s</option>', esc_attr( $val ), selected( $courier_name, $val, false ), esc_html( $label ) );
                     } ?>
                 </select>
             </p>
             <p>
-                <label><strong>Tracking Number</strong></label><br>
-                <input type="text" name="_cashflow_tracking_number"
+                <label for="cf-tracking-number"><strong>Tracking number</strong></label><br>
+                <input type="text" id="cf-tracking-number" name="_cashflow_tracking_number"
                        value="<?php echo esc_attr( $tracking_number ); ?>"
                        placeholder="e.g. 29130090000774"
                        style="width:100%;margin-top:4px">
                 <?php if ( $tracking_number ) : ?>
-                <a href="#"
-                   onclick="navigator.clipboard.writeText('<?php echo esc_attr( $tracking_number ); ?>');this.textContent='Copied!';return false;"
-                   style="font-size:11px;color:#7c3aed">Copy</a>
+                <button type="button" class="button-link cf-copy" data-copy="<?php echo esc_attr( $tracking_number ); ?>">Copy tracking number</button>
                 <?php endif; ?>
             </p>
             <?php if ( $courier_status ) : ?>
-            <p style="margin:4px 0 0;font-size:12px;color:#555">
-                Status: <strong><?php echo esc_html( self::status_label( $courier_status ) ); ?></strong>
-            </p>
-            <?php endif; ?>
-            <?php if ( $tracking_number ) : ?>
-            <p style="background:#f5f3ff;padding:8px;border-radius:6px;font-size:12px;border:1px solid #ddd6fe;margin-top:8px">
-                <strong>Booked via CashFlow</strong><br>
-                <?php echo esc_html( $courier_name ); ?> — <?php echo esc_html( $tracking_number ); ?>
-            </p>
+            <p>Status: <?php echo self::badge( $courier_status ); // phpcs:ignore WordPress.Security.EscapeOutput ?></p>
             <?php endif; ?>
         </div>
         <?php
@@ -234,15 +221,15 @@ class CashFlow_Meta {
         if ( ! $tracking ) return;
         ?>
         <div style="margin-top:12px;padding:10px 12px;background:#f5f3ff;border-radius:8px;border:1px solid #ddd6fe">
-            <p style="margin:0 0 4px;font-weight:600;color:#7c3aed;font-size:12px;text-transform:uppercase;letter-spacing:0.06em">CashFlow Shipment</p>
+            <p style="margin:0 0 4px;font-weight:600;color:#7c3aed;font-size:12px;">CashFlow shipment</p>
             <?php if ( $courier ) : ?>
-            <p style="margin:2px 0;font-size:13px"><strong>Courier:</strong> <?php echo esc_html( $courier ); ?></p>
+            <p style="margin:2px 0;font-size:13px"><strong>Courier:</strong> <?php echo esc_html( self::courier_label( $courier ) ); ?></p>
             <?php endif; ?>
             <p style="margin:2px 0;font-size:13px"><strong>Tracking:</strong>
                 <code style="background:#ede9fe;padding:2px 6px;border-radius:4px"><?php echo esc_html( $tracking ); ?></code>
             </p>
             <?php if ( $status ) : ?>
-            <p style="margin:2px 0;font-size:13px"><strong>Status:</strong> <?php echo esc_html( self::status_label( $status ) ); ?></p>
+            <p style="margin:2px 0;font-size:13px"><strong>Status:</strong> <?php echo self::badge( $status ); // phpcs:ignore WordPress.Security.EscapeOutput ?></p>
             <?php endif; ?>
         </div>
         <?php
@@ -258,7 +245,7 @@ class CashFlow_Meta {
         foreach ( $columns as $key => $col ) {
             $new[ $key ] = $col;
             if ( $key === 'order_status' ) {
-                $new['cashflow_courier'] = 'Courier Status';
+                $new['cashflow_courier'] = 'Courier status';
             }
         }
         return $new;
@@ -281,31 +268,18 @@ class CashFlow_Meta {
             $raw = self::booking_state( $courier, $tracking );
         }
 
-        $courier_label = ! empty( $courier ) ? self::courier_label( $courier ) : '';
-        $display_label = $courier_label ?: 'Unassigned';
-        $status_label  = self::status_label( $raw );
-        $badge_class   = self::status_badge( $raw );
+        $details = [
+            'Courier: '  . ( '' !== $courier  ? self::courier_label( $courier ) : 'Unassigned' ),
+            'Tracking: ' . ( '' !== $tracking ? $tracking : 'None' ),
+            'Status: '   . self::status_label( $raw ),
+        ];
 
-        $tooltip = 'Courier: '  . ( $courier  ?: 'Unassigned' ) . '<br>' .
-                   'Tracking: ' . ( $tracking ?: 'None'       ) . '<br>' .
-                   'Status: '   . $status_label;
-
-        $order_number = $order->get_order_number();
-
-        $copy_text = implode( "\n", array_filter( [
-            'Order: '    . $order_number,
-            'Courier: '  . ( $courier      ?: 'Unassigned' ),
-            'Tracking: ' . ( $tracking     ?: 'None'       ),
-            'Status: '   . $status_label,
-        ] ) );
-        printf(
-            '<span class="cf-status-badge %s woocommerce-tooltip" data-tip="%s" data-copy="%s" title=""><div>%s</div><div><small>%s</small></div></span>',
-            esc_attr( $badge_class ),
-            esc_attr( $tooltip ),
-            esc_attr( $copy_text ),
-            esc_html( $display_label ),
-            esc_html( $status_label )
-        );
+        // phpcs:ignore WordPress.Security.EscapeOutput
+        echo self::badge( $raw, [
+            'title' => self::courier_label( $courier ),
+            'tip'   => array_merge( $details, [ 'Click to copy' ] ),
+            'copy'  => implode( "\n", array_merge( [ 'Order: ' . $order->get_order_number() ], $details ) ),
+        ] );
     }
 
 
@@ -314,28 +288,20 @@ class CashFlow_Meta {
     // ════════════════════════════════════════════════════════════════
 
     public function render_courier_filter() {
-        $selected = sanitize_text_field( $_GET['cf_courier_filter'] ?? '' );
+        $selected = isset( $_GET['cf_courier_filter'] ) ? sanitize_text_field( wp_unslash( $_GET['cf_courier_filter'] ) ) : '';
+        $groups   = [
+            'Courier status'  => array_map( fn( $s ) => $s['label'], self::$statuses ),
+            'Courier company' => self::$couriers,
+        ];
 
-        $options = [ '' => 'All Couriers' ];
-
-        // Status options — pulled from single map
-        foreach ( self::$statuses as $key => $data ) {
-            $options[ $key ] = '— ' . $data['label'];
-        }
-
-        // Courier options
-        foreach ( self::$couriers as $val => $label ) {
-            $options[ $val ] = $label;
-        }
-
-        echo '<select name="cf_courier_filter" style="margin-left:8px;">';
-        foreach ( $options as $val => $label ) {
-            printf(
-                '<option value="%s"%s>%s</option>',
-                esc_attr( $val ),
-                selected( $selected, $val, false ),
-                esc_html( $label )
-            );
+        echo '<select name="cf_courier_filter" aria-label="Filter by courier" style="margin-left:8px;">';
+        echo '<option value="">All couriers</option>';
+        foreach ( $groups as $group => $options ) {
+            printf( '<optgroup label="%s">', esc_attr( $group ) );
+            foreach ( $options as $val => $label ) {
+                printf( '<option value="%s"%s>%s</option>', esc_attr( $val ), selected( $selected, $val, false ), esc_html( $label ) );
+            }
+            echo '</optgroup>';
         }
         echo '</select>';
     }
@@ -343,13 +309,24 @@ class CashFlow_Meta {
     public function apply_courier_filter( $args ) {
         if ( empty( $_GET['cf_courier_filter'] ) ) return $args;
 
-        $filter = sanitize_text_field( $_GET['cf_courier_filter'] );
+        $filter = sanitize_text_field( wp_unslash( $_GET['cf_courier_filter'] ) );
 
         if ( isset( self::$statuses[ $filter ] ) ) {
-            $args['meta_query'][] = [
+            $has_status = [
                 'key'     => '_cashflow_courier_status',
                 'value'   => self::status_raw_values( $filter ),
                 'compare' => 'IN',
+            ];
+            // The column also says Unassigned for an order that never had a courier,
+            // and nothing writes a status on those.
+            $args['meta_query'][] = 'unassigned' !== $filter ? $has_status : [
+                'relation' => 'OR',
+                $has_status,
+                [
+                    'relation' => 'AND',
+                    [ 'key' => '_cashflow_courier_status', 'compare' => 'NOT EXISTS' ],
+                    [ 'key' => '_cashflow_courier_name',   'compare' => 'NOT EXISTS' ],
+                ],
             ];
         } else {
             $args['meta_query'][] = [
@@ -364,81 +341,31 @@ class CashFlow_Meta {
 
 
     // ════════════════════════════════════════════════════════════════
-    // STYLES
-    // ════════════════════════════════════════════════════════════════
-
-    public function admin_styles() {
-        ?>
-        <style>
-            .cf-status-badge {
-                display: inline-flex;
-                flex-direction: column;
-                align-items: flex-start;
-                line-height: 1.5em;
-                padding: 5px 8px;
-                border-radius: 4px;
-                border-bottom: 1px solid rgba(0,0,0,.06);
-                font-size: 11px;
-                font-weight: 700;
-                text-transform: uppercase;
-                letter-spacing: 0.4px;
-                cursor: pointer;
-                white-space: nowrap;
-            }
-            .cf-status-badge small {
-                font-weight: 400;
-                opacity: 0.75;
-                font-size: 10px;
-                text-transform: none;
-                letter-spacing: 0;
-            }
-            .cf-badge-unassigned { background: #f1f1f1; color: #777;    }
-            .cf-badge-unbooked   { background: #f8dda7; color: #6b4f00; }
-            .cf-badge-booked     { background: #d4edda; color: #155724; }
-            .cf-badge-picked-up  { background: #cfe2ff; color: #084298; }
-            .cf-badge-transit    { background: #e0d7ff; color: #3b1fa8; }
-            .cf-badge-ofd        { background: #fff3cd; color: #856404; }
-            .cf-badge-attempted  { background: #ffe5d0; color: #7c3200; }
-            .cf-badge-held       { background: #e2e3e5; color: #383d41; }
-            .cf-badge-delivered  { background: #d1e7dd; color: #0a3622; }
-            .cf-badge-returning  { background: #fde8d8; color: #842029; }
-            .cf-badge-returned   { background: #f8d7da; color: #842029; }
-            .cf-badge-cancelled  { background: #e2e3e5; color: #383d41; }
-            .cf-badge-lost       { background: #1a1a1a; color: #fff;    }
-        </style>
-        <?php
-    }
-
-
-    // ════════════════════════════════════════════════════════════════
     // SCRIPTS
     // ════════════════════════════════════════════════════════════════
 
     public function admin_scripts() {
+        if ( ! CashFlow_Badge::on_our_screens() ) return;
         ?>
         <script>
         jQuery(function($){
-            if ( typeof $.fn.tipTip !== 'undefined' ) {
-                $('.cf-status-badge').tipTip({
-                    attribute: 'data-tip',
-                    allowHTML: true,
-                    fadeIn: 50,
-                    fadeOut: 50,
-                    delay: 200
-                });
-            }
-
-            $(document).on( 'click', '.cf-status-badge', function(e) {
+            $(document).on( 'click', '.cf-badge-copy, .cf-copy', function(e) {
                 e.preventDefault();
                 e.stopPropagation();
-                var $badge = $(this);
-                var text   = $badge.data('copy');
-                if ( ! text ) return;
-                navigator.clipboard.writeText( text ).then(function() {
-                    var original = $badge.html();
-                    $badge.html('<div>Copied!</div>');
-                    setTimeout(function(){ $badge.html( original ); }, 1200 );
-                });
+                var $words = $(this).find('.cf-badge-text');
+                if ( ! $words.length ) $words = $(this);
+                if ( $words.data('cfWas') ) return;
+                function say( text ) {
+                    $words.data( 'cfWas', $words.html() ).text( text );
+                    if ( window.wp && wp.a11y ) wp.a11y.speak( text );
+                    setTimeout(function(){ $words.html( $words.data('cfWas') ).removeData('cfWas'); }, 1200 );
+                }
+                // Browsers offer the clipboard on https pages only.
+                if ( ! navigator.clipboard ) { say( 'Could not copy' ); return; }
+                navigator.clipboard.writeText( $(this).attr('data-copy') ).then(
+                    function(){ say( 'Copied' ); },
+                    function(){ say( 'Could not copy' ); }
+                );
             });
         });
         </script>

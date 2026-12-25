@@ -60,9 +60,9 @@ class CashFlow_Advance {
 	 * duplicated this logic in two places and they had already drifted apart.
 	 */
 	private static $statuses = [
-		'paid'    => [ 'label' => 'Paid',    'class' => 'cf-pay-paid'    ],
-		'partial' => [ 'label' => 'Partial', 'class' => 'cf-pay-partial' ],
-		'unpaid'  => [ 'label' => 'Unpaid',  'class' => 'cf-pay-unpaid'  ],
+		'paid'    => [ 'label' => 'Paid' ],
+		'partial' => [ 'label' => 'Partial' ],
+		'unpaid'  => [ 'label' => 'Unpaid' ],
 	];
 
 	public function __construct() {
@@ -418,13 +418,9 @@ class CashFlow_Advance {
 		return html_entity_decode( wp_strip_all_tags( wc_price( $amount ) ), ENT_QUOTES, 'UTF-8' );
 	}
 
-	private static function status_badge( $key ) {
-		$s = isset( self::$statuses[ $key ] ) ? self::$statuses[ $key ] : self::$statuses['unpaid'];
-		return sprintf(
-			'<span class="cf-pay-badge %s">%s</span>',
-			esc_attr( $s['class'] ),
-			esc_html( $s['label'] )
-		);
+	private static function status_badge( $key, $args = [] ) {
+		$key = isset( self::$statuses[ $key ] ) ? $key : 'unpaid';
+		return CashFlow_Badge::html( $key, self::$statuses[ $key ]['label'], $args );
 	}
 
 	/**
@@ -505,7 +501,7 @@ class CashFlow_Advance {
 			// a known baseline behind it, so it must not be edited from. Reloading
 			// is the only way back.
 			return [
-				'message' => trim( $message . ' But the list below could NOT be refreshed from CashFlow (' . $read['error'] . '), so it is now out of date — reload the order before recording anything else. Do not re-enter what you just recorded.' ),
+				'message' => trim( $message . ' The list below could not be refreshed (' . $read['error'] . '), so it is out of date. Reload this order before you do anything else. Do not enter the same payment again.' ),
 				'stale'   => true,
 			];
 		}
@@ -546,7 +542,7 @@ class CashFlow_Advance {
 		<tr><td colspan="3" class="cf-adv-sep"></td></tr>
 		<tr>
 			<td class="label">Advance Paid
-				<span class="cf-adv-badge-slot"><?php echo wp_kses_post( self::status_badge( self::derive_status( $advance, $total ) ) ); ?></span>
+				<span class="cf-adv-badge-slot"><?php echo self::status_badge( self::derive_status( $advance, $total ) ); // phpcs:ignore WordPress.Security.EscapeOutput ?></span>
 			</td>
 			<td width="1%"></td>
 			<td class="total cf-adv-total-advance"><?php echo wp_kses_post( wc_price( $advance ) ); ?></td>
@@ -606,23 +602,23 @@ class CashFlow_Advance {
 		}
 		?>
 		<div id="cf-adv-overlay" class="cf-adv-overlay" style="display:none;">
-			<div class="cf-adv-panel" role="dialog" aria-label="Advance payments">
+			<div class="cf-adv-panel" role="dialog" aria-modal="true" aria-labelledby="cf-adv-title" tabindex="-1">
 
 				<div class="cf-adv-header">
-					<h3>Advance Payments</h3>
+					<h3 id="cf-adv-title">Advance Payments</h3>
 					<button type="button" class="button-link cf-adv-close" aria-label="Close">&times;</button>
 				</div>
 
 				<div class="cf-adv-body">
-					<p class="cf-adv-hint">Read from and recorded straight into CashFlow. The account is the payment method; each entry means money already received.</p>
+					<p class="cf-adv-hint">These payments are saved in CashFlow. Add one only when the money has already been received, and choose the account it went into.</p>
 
 					<?php if ( $read_error ) : ?>
 
 						<div class="cf-adv-notice cf-adv-notice-error"><?php echo esc_html( $read_error ); ?></div>
 						<p class="cf-adv-hint">
 							This order&rsquo;s payments could not be read, so none are shown and none can be
-							added, edited or deleted here. Nothing is wrong with the order &mdash; reload it once
-							CashFlow is reachable, or open it in CashFlow.
+							added, edited or deleted here. Nothing is wrong with the order. Reload it in a few
+							minutes, or open it in CashFlow.
 						</p>
 
 					<?php else : ?>
@@ -638,14 +634,14 @@ class CashFlow_Advance {
 							<table class="cf-adv-table">
 								<thead>
 									<tr>
-										<th>Date</th><th>Amount</th><th>Account</th><th>Txn ID</th><th>Source</th><th>Actions</th>
+										<th>Date</th><th>Amount</th><th>Account</th><th>Transaction ID</th><th>Source</th><th>Actions</th>
 									</tr>
 								</thead>
 								<tbody id="cf-adv-rows"><?php echo wp_kses_post( self::render_rows( $read['payments'], $names ) ); ?></tbody>
 							</table>
 						</div>
 
-						<p id="cf-adv-msg" class="cf-adv-msg"></p>
+						<p id="cf-adv-msg" class="cf-adv-msg" role="status" aria-live="polite"></p>
 
 						<?php if ( $blocker ) : ?>
 							<div class="cf-adv-notice cf-adv-notice-error"><?php echo esc_html( $blocker ); ?></div>
@@ -663,7 +659,7 @@ class CashFlow_Advance {
 
 								<label for="cf-adv-account">Account *</label>
 								<select id="cf-adv-account">
-									<option value="">— Select account —</option>
+									<option value="">Select account</option>
 									<?php foreach ( $accounts['accounts'] as $a ) : ?>
 										<option value="<?php echo esc_attr( $a['id'] ); ?>"><?php echo esc_html( $a['name'] ); ?></option>
 									<?php endforeach; ?>
@@ -712,18 +708,14 @@ class CashFlow_Advance {
 		$total   = (float) $order->get_total();
 		$cod     = max( 0, $total - $advance );
 
-		$tooltip = sprintf(
-			"Advance: %s\nCOD: %s\nTotal: %s",
-			self::money_text( $advance ),
-			self::money_text( $cod ),
-			self::money_text( $total )
-		);
-
-		printf(
-			'<span title="%s">%s</span>',
-			esc_attr( $tooltip ),
-			wp_kses_post( self::status_badge( self::derive_status( $advance, $total ) ) )
-		);
+		// phpcs:ignore WordPress.Security.EscapeOutput
+		echo self::status_badge( self::derive_status( $advance, $total ), [
+			'tip' => [
+				'Advance: ' . self::money_text( $advance ),
+				'COD: ' . self::money_text( $cod ),
+				'Total: ' . self::money_text( $total ),
+			],
+		] );
 	}
 
 
@@ -743,7 +735,7 @@ class CashFlow_Advance {
 			$options[ $key ] = $data['label'];
 		}
 
-		echo '<select name="cf_payment_filter" style="margin-left:8px;">';
+		echo '<select name="cf_payment_filter" aria-label="Filter by payment" style="margin-left:8px;">';
 		foreach ( $options as $val => $label ) {
 			printf(
 				'<option value="%s"%s>%s</option>',

@@ -3,6 +3,8 @@ defined( 'ABSPATH' ) || exit;
 $settings  = CashFlow_Plugin::get_settings();
 $connected = ! empty( $settings['connected'] );
 $site_url  = CashFlow_Security::get_verified_site_url();
+$cf_pull   = $connected && class_exists( 'CashFlow_Sync_Pull' ) ? CashFlow_Sync_Pull::status_summary() : null;
+$cf_cat    = $connected && class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog::status_summary() : null;
 ?>
 <div class="wrap cashflow-wrap">
 
@@ -15,137 +17,103 @@ $site_url  = CashFlow_Security::get_verified_site_url();
           <h1>CashFlow Sync</h1>
           <span class="cf-ver">v<?php echo esc_html( CASHFLOW_VERSION ); ?></span>
         </div>
-        <p>Secure bi-directional WooCommerce &#8596; CashFlow sync</p>
+        <p>Keeps your orders and products the same in WooCommerce and CashFlow</p>
       </div>
     </div>
     <div class="cf-ph-right">
-      <?php if ( $connected ) : ?>
-        <span class="cf-pill cf-pill-ok"><span class="cf-dot"></span> Connected</span>
-      <?php else : ?>
-        <span class="cf-pill cf-pill-off"><span class="cf-dot"></span> Not connected</span>
-      <?php endif; ?>
+      <?php echo CashFlow_Badge::html( $connected ? 'connected' : 'not_connected', $connected ? 'Connected' : 'Not connected' ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
     </div>
   </div>
+  <!-- WordPress puts admin notices after this line. Without it they land inside the title row. -->
+  <hr class="wp-header-end">
 
   <?php if ( $connected ) : ?>
   <!-- ── CONNECTED STATE — tabbed ── -->
 
-  <div class="cf-tabs" role="tablist">
-    <button class="cf-tab is-active" data-tab="store"     role="tab"><?php echo cf_icon( 'plug', 14 ); ?> Store</button>
-    <button class="cf-tab"           data-tab="endpoints" role="tab"><?php echo cf_icon( 'link-2', 14 ); ?> Endpoints</button>
-    <button class="cf-tab"           data-tab="activity"  role="tab"><?php echo cf_icon( 'scroll-text', 14 ); ?> Activity</button>
+  <div class="cf-tabs" role="tablist" aria-label="CashFlow Sync">
+    <button type="button" class="cf-tab is-active" id="cf-tab-store" data-tab="store" role="tab" aria-controls="cf-panel-store" aria-selected="true"><?php echo cf_icon( 'plug', 14 ); ?> Store</button>
+    <button type="button" class="cf-tab" id="cf-tab-activity" data-tab="activity" role="tab" aria-controls="cf-panel-activity" aria-selected="false" tabindex="-1"><?php echo cf_icon( 'scroll-text', 14 ); ?> Activity</button>
+    <button type="button" class="cf-tab" id="cf-tab-technical" data-tab="technical" role="tab" aria-controls="cf-panel-technical" aria-selected="false" tabindex="-1"><?php echo cf_icon( 'settings', 14 ); ?> Technical details</button>
   </div>
 
   <!-- Panel: Store -->
-  <div class="cf-panel is-active" data-panel="store">
+  <div class="cf-panel is-active" id="cf-panel-store" role="tabpanel" aria-labelledby="cf-tab-store">
     <div class="cf-card">
       <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'plug', 16 ); ?> Connected Store</h2>
+        <h2><?php echo cf_icon( 'plug', 16 ); ?> Connected store</h2>
       </div>
       <div class="cf-card-body">
         <div class="cf-info-grid">
           <div class="cf-info-item">
-            <span class="cf-info-label">Store URL</span>
+            <span class="cf-info-label">Store address</span>
             <code><?php echo esc_html( $settings['store_url'] ); ?></code>
           </div>
           <div class="cf-info-item">
-            <span class="cf-info-label">Store ID</span>
-            <code><?php echo esc_html( $settings['store_id'] ); ?></code>
-          </div>
-          <div class="cf-info-item">
-            <span class="cf-info-label">Connected</span>
-            <span><?php echo esc_html( $settings['connected_at'] ); ?></span>
-          </div>
-          <div class="cf-info-item">
-            <span class="cf-info-label">REST API</span>
-            <code><?php echo esc_url( $site_url ); ?>/wp-json/cashflow/v1/ping</code>
+            <span class="cf-info-label">Connected on</span>
+            <span><?php echo esc_html( CashFlow_Admin::store_time( get_gmt_from_date( $settings['connected_at'] ) ) ); ?></span>
           </div>
         </div>
         <div class="cf-actions">
           <button class="cf-btn cf-btn-danger" id="cf-disconnect-btn"><?php echo cf_icon( 'power', 15 ); ?> Disconnect</button>
         </div>
-        <div id="cf-connect-msg" class="cf-msg" style="display:none"></div>
+        <div id="cf-connect-msg" role="alert"></div>
       </div>
     </div>
 
-    <!-- Pull Sync: order edits queued in CashFlow, applied here by the minutely poller -->
-    <?php $cf_pull = class_exists( 'CashFlow_Sync_Pull' ) ? CashFlow_Sync_Pull::status_summary() : null; ?>
-    <?php if ( $cf_pull ) : ?>
-    <div class="cf-card" style="margin-top:16px">
+    <?php if ( $cf_pull ) : $cf_health = CashFlow_Admin::orders_health( $cf_pull ); ?>
+    <div class="cf-card">
       <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'refresh-cw', 16 ); ?> Pull Sync</h2>
-        <p>Order edits made in CashFlow are pulled and applied to WooCommerce about once a minute</p>
+        <h2><?php echo cf_icon( 'refresh-cw', 16 ); ?> Orders</h2>
+        <p>Order changes you make in CashFlow are copied to WooCommerce about once a minute</p>
       </div>
       <div class="cf-card-body">
-        <?php if ( ! $cf_pull['available'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e">
-            <strong>Pull sync is unavailable</strong> — Action Scheduler was not found. It ships
-            inside WooCommerce, so this usually means WooCommerce is inactive or broken. Order
-            edits made in CashFlow will not be applied to this store until it is restored.
-          </p>
-        <?php else : ?>
-          <div class="cf-info-grid">
-            <div class="cf-info-item">
-              <span class="cf-info-label">Scheduled</span>
-              <span><?php echo $cf_pull['scheduled'] ? 'Yes — runs every minute' : 'Not yet scheduled'; ?></span>
-            </div>
-            <div class="cf-info-item">
-              <span class="cf-info-label">Last poll (UTC)</span>
-              <span><?php echo $cf_pull['last_poll_at'] ? esc_html( $cf_pull['last_poll_at'] ) : 'Never'; ?></span>
-            </div>
-            <div class="cf-info-item">
-              <span class="cf-info-label">Last outcome</span>
-              <span><?php echo '' !== $cf_pull['last_ack_outcome'] ? esc_html( $cf_pull['last_ack_outcome'] ) : '—'; ?></span>
-            </div>
-            <div class="cf-info-item">
-              <span class="cf-info-label">Edits applied</span>
-              <span><?php echo (int) $cf_pull['applied_count']; ?></span>
-            </div>
-          </div>
-          <?php if ( '' !== $cf_pull['last_error'] ) : ?>
-            <p class="cf-guidance-text" style="color:#b32d2e; margin-top:12px">
-              <strong>Last error:</strong> <?php echo esc_html( $cf_pull['last_error'] ); ?>
-            </p>
-          <?php endif; ?>
+        <p class="cf-health">
+          <?php echo CashFlow_Badge::html( $cf_health['status'], $cf_health['word'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
+          <span><?php echo esc_html( $cf_health['text'] ); ?></span>
+        </p>
+        <?php if ( '' !== $cf_pull['last_error'] ) : ?>
+          <div class="cf-msg err"><p><strong>Last problem:</strong> <?php echo esc_html( $cf_pull['last_error'] ); ?></p></div>
         <?php endif; ?>
       </div>
     </div>
     <?php endif; ?>
 
-    <!-- Catalogue: product changes sent to CashFlow by their own minutely job -->
-    <?php $cf_cat = class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog::status_summary() : null; ?>
-    <?php if ( $cf_cat ) : ?>
-    <div class="cf-card" style="margin-top:16px">
+    <?php if ( $cf_cat ) : $cf_health = CashFlow_Admin::products_health( $cf_cat ); ?>
+    <div class="cf-card">
       <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'arrow-up-right', 16 ); ?> Catalogue</h2>
+        <h2><?php echo cf_icon( 'arrow-up-right', 16 ); ?> Products</h2>
         <p>Product changes are sent to CashFlow about once a minute, and the full product list is checked once an hour</p>
       </div>
       <div class="cf-card-body">
+        <p class="cf-health">
+          <?php echo CashFlow_Badge::html( $cf_health['status'], $cf_health['word'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
+          <span><?php echo esc_html( $cf_health['text'] ); ?></span>
+        </p>
         <?php if ( ! $cf_cat['table_ready'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e">
-            <strong>The catalogue queue table is missing.</strong> Product changes are not being sent to CashFlow.
-            It is created automatically on the next page load; if this message stays, the database user may not be
-            allowed to create tables.
-          </p>
+          <div class="cf-msg err"><p>
+            <strong>Product changes are not being sent to CashFlow.</strong> A table this plugin needs is missing from your
+            website's database. Reload this page to create it. If this message stays, ask your web host to let
+            WordPress create tables.
+          </p></div>
         <?php endif; ?>
         <?php if ( ! $cf_cat['available'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e">
-            <strong>The catalogue job cannot run</strong> — Action Scheduler was not found (it ships inside WooCommerce).
-          </p>
+          <div class="cf-msg err"><p>
+            <strong>Product changes are not being sent to CashFlow.</strong> A part of WooCommerce is missing. Check that WooCommerce is active and up to date.
+          </p></div>
         <?php endif; ?>
         <?php if ( $cf_cat['not_connected'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e">
+          <div class="cf-msg err"><p>
             <strong>Not connected:</strong> CashFlow did not accept this site's connection, so no product changes are being sent.
-          </p>
+            Open the Integrations page in CashFlow and connect this store again.
+          </p></div>
         <?php endif; ?>
         <?php if ( $cf_cat['site_refusal'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e">
-            <strong>CashFlow refused this site's products</strong>
-            (<?php echo esc_html( (string) ( $cf_cat['site_refusal']['reason'] ?? '' ) ); ?>): the addresses this site reports —
+          <div class="cf-msg err"><p>
+            <strong>CashFlow did not accept this site's products:</strong> the addresses this site gives,
             <?php echo esc_html( (string) ( $cf_cat['site_refusal']['site']['siteurl'] ?? '' ) ); ?> and
-            <?php echo esc_html( (string) ( $cf_cat['site_refusal']['site']['home'] ?? '' ) ); ?> —
+            <?php echo esc_html( (string) ( $cf_cat['site_refusal']['site']['home'] ?? '' ) ); ?>,
             are not the store address CashFlow holds for this connection.
-          </p>
+          </p></div>
         <?php endif; ?>
         <div class="cf-info-grid">
           <div class="cf-info-item">
@@ -153,77 +121,94 @@ $site_url  = CashFlow_Security::get_verified_site_url();
             <span><?php echo (int) $cf_cat['pending']; ?></span>
           </div>
           <div class="cf-info-item">
-            <span class="cf-info-label">Last sent (UTC)</span>
-            <span><?php echo '' !== $cf_cat['last_send_at'] ? esc_html( $cf_cat['last_send_at'] ) : 'Never'; ?></span>
-          </div>
-          <div class="cf-info-item">
-            <span class="cf-info-label">Products sent</span>
-            <span><?php echo (int) $cf_cat['sent_count']; ?></span>
-          </div>
-          <div class="cf-info-item">
-            <span class="cf-info-label">Warnings (last send)</span>
-            <span><?php echo (int) $cf_cat['last_warnings']; ?></span>
-          </div>
-          <div class="cf-info-item">
             <span class="cf-info-label">Hourly check</span>
             <span><?php echo esc_html( $cf_cat['last_list_text'] ); ?></span>
           </div>
         </div>
         <?php if ( $cf_cat['parked'] > 0 ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e; margin-top:12px">
+          <div class="cf-msg err"><p>
             <strong><?php echo (int) $cf_cat['parked']; ?> product(s) could not be sent after 5 tries</strong> and are set aside:
             product ID <?php echo esc_html( implode( ', ', array_map( 'intval', $cf_cat['parked_ids'] ) ) ); ?>.
-            Saving one of them sends it again; the hourly check also asks for it.
-          </p>
+            Open one of them and press Update to send it again. The hourly check also tries again.
+          </p></div>
         <?php endif; ?>
         <?php if ( '' !== $cf_cat['last_error'] ) : ?>
-          <p class="cf-guidance-text" style="color:#b32d2e; margin-top:12px">
-            <strong>Last error:</strong> <?php echo esc_html( $cf_cat['last_error'] ); ?>
-          </p>
+          <div class="cf-msg err"><p>
+            <strong>Last problem:</strong> <?php echo esc_html( $cf_cat['last_error'] ); ?>
+          </p></div>
         <?php endif; ?>
       </div>
     </div>
     <?php endif; ?>
   </div>
 
-  <!-- Panel: Endpoints -->
-  <div class="cf-panel" data-panel="endpoints">
+  <!-- Panel: Activity -->
+  <div class="cf-panel" id="cf-panel-activity" role="tabpanel" aria-labelledby="cf-tab-activity">
     <div class="cf-card">
-      <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'link-2', 16 ); ?> REST Endpoints</h2>
-        <p>CashFlow backend calls these to update your WooCommerce store</p>
+      <div class="cf-card-header cf-card-header-row">
+        <div>
+          <h2><?php echo cf_icon( 'scroll-text', 16 ); ?> Activity</h2>
+          <p>The last 50 things CashFlow Sync did</p>
+        </div>
+        <button type="button" class="cf-btn cf-btn-ghost" id="cf-load-log-btn"><?php echo cf_icon( 'refresh-cw', 15 ); ?> Refresh</button>
       </div>
       <div class="cf-card-body">
-        <?php
-        $base = $site_url . '/wp-json/cashflow/v1';
-        $eps  = [
-          ['POST', '/order-status', 'Update WC order status from CashFlow'],
-          ['POST', '/update-stock', 'Update product stock'],
-          ['POST', '/courier-meta', 'Update courier tracking meta on WC order'],
-          ['GET',  '/ping',         'Health check'],
-          ['GET',  '/status',       'Plugin + connection status'],
-        ];
-        foreach ( $eps as [$m, $p, $d] ) :
-        ?>
-        <div class="cf-ep">
-          <span class="cf-ep-method cf-ep-<?php echo strtolower( $m ); ?>"><?php echo esc_html( $m ); ?></span>
-          <code><?php echo esc_html( $base . $p ); ?></code>
-          <span class="cf-ep-desc"><?php echo esc_html( $d ); ?></span>
-        </div>
-        <?php endforeach; ?>
+        <div id="cf-log-container"></div>
       </div>
     </div>
   </div>
 
-  <!-- Panel: Activity -->
-  <div class="cf-panel" data-panel="activity">
+  <!-- Panel: Technical details -->
+  <div class="cf-panel" id="cf-panel-technical" role="tabpanel" aria-labelledby="cf-tab-technical">
     <div class="cf-card">
       <div class="cf-card-header">
-        <h2><?php echo cf_icon( 'scroll-text', 16 ); ?> Recent Sync Events</h2>
+        <h2><?php echo cf_icon( 'settings', 16 ); ?> Technical details</h2>
+        <p>You do not need these day to day. CashFlow support may ask for them.</p>
       </div>
       <div class="cf-card-body">
-        <button class="cf-btn cf-btn-ghost" id="cf-load-log-btn"><?php echo cf_icon( 'refresh-cw', 15 ); ?> Load Log</button>
-        <div id="cf-log-container" style="margin-top:14px"></div>
+        <div class="cf-info-grid">
+          <?php
+          $cf_facts = [ 'Store ID' => $settings['store_id'] ];
+          if ( $cf_pull ) {
+            $cf_facts['Order check scheduled'] = $cf_pull['scheduled'] ? 'Yes' : 'No';
+            $cf_facts['Last order check']      = CashFlow_Admin::store_time( $cf_pull['last_poll_at'] );
+            $cf_facts['Last order result']     = $cf_pull['last_ack_outcome'] ?: 'None yet';
+            $cf_facts['Order changes saved']   = (int) $cf_pull['applied_count'];
+          }
+          if ( $cf_cat ) {
+            $cf_facts['Products last sent']         = CashFlow_Admin::store_time( $cf_cat['last_send_at'] );
+            $cf_facts['Products sent']              = (int) $cf_cat['sent_count'];
+            $cf_facts['Warnings in the last send']  = (int) $cf_cat['last_warnings'];
+            if ( $cf_cat['site_refusal'] ) {
+              $cf_facts['Why products were not accepted'] = (string) ( $cf_cat['site_refusal']['reason'] ?? '' );
+            }
+          }
+          foreach ( $cf_facts as $cf_label => $cf_value ) :
+          ?>
+          <div class="cf-info-item">
+            <span class="cf-info-label"><?php echo esc_html( $cf_label ); ?></span>
+            <span><?php echo esc_html( (string) $cf_value ); ?></span>
+          </div>
+          <?php endforeach; ?>
+        </div>
+        <h3>Addresses CashFlow uses on this site</h3>
+        <?php
+        $base = $site_url . '/wp-json/cashflow/v1';
+        $eps  = [
+          ['POST', '/order-status', 'Change an order status'],
+          ['POST', '/update-stock', 'Change product stock'],
+          ['POST', '/courier-meta', 'Save courier details on an order'],
+          ['GET',  '/ping',         'Check the site answers'],
+          ['GET',  '/status',       'Check the plugin and connection'],
+        ];
+        foreach ( $eps as [$m, $p, $d] ) :
+        ?>
+        <div class="cf-ep">
+          <span class="cf-ep-method cf-ep-<?php echo esc_attr( strtolower( $m ) ); ?>"><?php echo esc_html( $m ); ?></span>
+          <code><?php echo esc_html( $base . $p ); ?></code>
+          <span class="cf-ep-desc"><?php echo esc_html( $d ); ?></span>
+        </div>
+        <?php endforeach; ?>
       </div>
     </div>
   </div>
@@ -233,16 +218,15 @@ $site_url  = CashFlow_Security::get_verified_site_url();
 
   <div class="cf-card">
     <div class="cf-card-header">
-      <h2><?php echo cf_icon( 'plug', 16 ); ?> Not Connected</h2>
+      <h2><?php echo cf_icon( 'plug', 16 ); ?> Not connected</h2>
       <p>This site isn't linked to a CashFlow store yet</p>
     </div>
     <div class="cf-card-body">
 
       <p class="cf-guidance-text">
-        Connections are started from the CashFlow app, not from this plugin — there's
-        no token to paste here. Open your store's Integrations page in CashFlow and
-        connect this WooCommerce site from there; the plugin picks up the connection
-        automatically once it's made.
+        You connect this site from the CashFlow app. Open the Integrations page in CashFlow
+        and connect your WooCommerce store there. This page then shows Connected by itself,
+        with nothing to copy or paste.
       </p>
 
       <a href="https://app.cashflow.pk/integrations" target="_blank" rel="noopener" class="cf-btn cf-btn-primary">
@@ -250,9 +234,9 @@ $site_url  = CashFlow_Security::get_verified_site_url();
       </a>
 
       <div class="cf-detected-site">
-        <span class="cf-detected-label"><?php echo cf_icon( 'globe', 13 ); ?> Your Store URL (auto-detected)</span>
+        <span class="cf-detected-label"><?php echo cf_icon( 'globe', 13 ); ?> Your store address</span>
         <code><?php echo esc_html( $site_url ); ?></code>
-        <span class="cf-detected-note">Confirm this matches the URL you connect to in the CashFlow app</span>
+        <span class="cf-detected-note">Use this same address when you connect in CashFlow</span>
       </div>
 
     </div>

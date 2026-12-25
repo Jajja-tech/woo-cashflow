@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: Woo Sync For Cashflow.pk
+ * Plugin Name: CashFlow Sync
  * Plugin URI:  https://cashflow.pk
- * Description: Secure bi-directional sync — WooCommerce ↔ CashFlow.pk. One-click setup with store ownership verification.
+ * Description: Keeps your orders, products and courier details the same in WooCommerce and CashFlow.pk.
  * Version:     6.11.0
  * Update URI:  https://github.com/Jajja-tech/woo-cashflow
  * Author:      CashFlow.pk
@@ -151,6 +151,7 @@ class CashFlow_Plugin {
             $files = [
                 'admin/class-admin.php',
                 'includes/class-security.php',
+                'includes/class-badge.php',
                 'includes/class-prefix.php',
                 'includes/class-statuses.php',
                 'includes/class-webhooks.php',
@@ -181,6 +182,7 @@ class CashFlow_Plugin {
 
             // Boot each module safely
             $modules = [
+                'CashFlow_Badge',
                 'CashFlow_Statuses',
                 'CashFlow_Admin',
                 'CashFlow_Webhooks',

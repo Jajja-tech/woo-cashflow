@@ -184,7 +184,7 @@ foreach ( $stops as $name => $answer ) {
 
 echo "── the order poll declares the capability, and it is not a command\n";
 store();
-CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'jobs' => [], 'commands' => [
+CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'order_states' => [], 'commands' => [
     [ 'command_id' => 'c1', 'kind' => 'catalog.push', 'capability' => 'catalog.push@1', 'idempotency_key' => 'k1' ] ] ] ];
 CF_TestState::$api_responses['/plugin/commands/ack'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'ok' => true ] ];
 ( new CashFlow_Sync_Pull() )->tick();

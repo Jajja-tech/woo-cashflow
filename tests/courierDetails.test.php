@@ -17,7 +17,7 @@ function details( array $over = [] ): array {
 /** One tick with these entries. Returns the answers sent, or null when none was. */
 function tick_with( $entries, bool $ack_ok = true ): ?array {
     CF_TestState::$api_calls = [];
-    CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'jobs' => [], 'courier_details' => $entries ] ];
+    CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'order_states' => [], 'courier_details' => $entries ] ];
     CF_TestState::$api_responses[ ACK ][] = $ack_ok ? [ 'ok' => true, 'status' => 200, 'data' => [ 'ok' => true ] ] : [ 'ok' => false, 'status' => 500, 'data' => null ];
     ( new CashFlow_Sync_Pull() )->tick();
     $acks = array_values( array_filter( CF_TestState::$api_calls, fn( $c ) => $c['endpoint'] === ACK ) );

@@ -41,6 +41,8 @@ class CF_TestState {
     public static ?Throwable $throw_on_calculate_totals = null;
     public static ?Throwable $throw_on_get_orders = null;   // a DB error in a lookup
     public static $on_calculate_totals = null;               // callable: run something mid-create
+    public static bool  $fresh_orders = false;
+    public static $on_status = null;                         // callable: runs inside set_status()
     public static $after_lock_read = null;                   // callable: runs once, right after a lock SELECT
     public static array $db_options = [];                    // the options TABLE the lock rows live in
     public static array $sql = [];                           // every statement $wpdb ran
@@ -93,6 +95,8 @@ class CF_TestState {
         self::$throw_on_get_orders = null;
         self::$on_calculate_totals = null;
         self::$after_lock_read = null;
+        self::$on_status = null;
+        self::$fresh_orders = false;
         self::$db_options = [];
         self::$sql = [];
         self::$actions = [];
@@ -143,6 +147,7 @@ function wp_get_attachment_url( $id = 0 ) {
     }
     return $url;
 }
+function wp_cache_flush() { CF_TestState::$cache_flushes++; return true; }
 function wp_cache_flush_runtime() { CF_TestState::$cache_flushes++; return true; }
 function delete_option( $k ) { unset( CF_TestState::$options[ $k ] ); return true; }
 
@@ -402,6 +407,7 @@ $GLOBALS['wpdb'] = new CF_Test_WPDB();
 require_once __DIR__ . '/support/catalogDb.php';
 
 // ── WooCommerce ──────────────────────────────────────────────────────────
+#[AllowDynamicProperties]
 class WC_Order {
     private array $meta = [];
     // 🔴 DEFAULTS TO WooCommerce's OWN DEFAULT, not to whatever was asked for.
@@ -417,6 +423,19 @@ class WC_Order {
     // An id of 0 is a NEW order, exactly as in core: it gets its id on save.
     public function __construct( private int $id = 0, array $meta = [] ) { $this->meta = $meta; }
     public function get_id() { return $this->id; }
+    // The lines, by item id. In core a changed line is saved on its own, the
+    // moment it is set; an added or removed one with the order.
+    public array $items = [];
+    public array $address = [ 'billing' => [], 'shipping' => [] ];
+    public string $payment_method = '';
+    public float $total = 0.0;             // stored; only calculate_totals moves it
+    public float $shipping_total = 0.0;
+    public function get_items( $type = 'line_item' ) { return array_filter( $this->items, fn( $i ) => $i->type === $type ); }
+    public function get_total() { return (string) $this->total; }
+    public function get_shipping_total() { return (string) $this->shipping_total; }
+    public function get_address( $which = 'billing' ) {
+        return $this->address[ $which ] + [ 'first_name' => '', 'last_name' => '', 'address_1' => '', 'city' => '', 'phone' => '' ];
+    }
     public function get_meta( $key, $single = true ) { return $this->meta[ $key ] ?? ''; }
     public function update_meta_data( $key, $value ) { $this->meta[ $key ] = $value; $this->calls[] = 'meta:' . $key; }
     public function get_status() { return $this->status; }
@@ -425,6 +444,7 @@ class WC_Order {
     // accepted any string could never catch a create asking for a status the
     // store does not know.
     public function set_status( $s, $note = '', $manual = false ) {
+        if ( CF_TestState::$on_status ) { ( CF_TestState::$on_status )(); }
         $s = preg_replace( '/^wc-/', '', (string) $s );
         if ( ! array_key_exists( 'wc-' . $s, wc_get_order_statuses() ) && ! in_array( $s, [ 'trash', 'auto-draft' ], true ) ) {
             $s = 'pending';
@@ -438,6 +458,9 @@ class WC_Order {
         $this->calls[] = 'calculate_totals';
         if ( CF_TestState::$on_calculate_totals ) { ( CF_TestState::$on_calculate_totals )(); }
         if ( CF_TestState::$throw_on_calculate_totals ) { throw CF_TestState::$throw_on_calculate_totals; }
+        $sum = fn( $items ) => array_sum( array_map( fn( $i ) => (float) $i->total, $items ) );
+        $this->total          = $sum( $this->items );
+        $this->shipping_total = $sum( $this->get_items( 'shipping' ) );
         // Core's calculate_totals ends in $this->save() (abstract-wc-order.php).
         $this->save();
     }
@@ -445,8 +468,8 @@ class WC_Order {
     public function save() {
         if ( 0 === $this->id ) { $this->id = CF_TestState::$next_id++; }
         $this->calls[] = 'save';
-        $this->saves[] = [ 'meta' => $this->meta, 'status' => $this->status ];
-        CF_TestState::$orders[ $this->id ] = $this;
+        $this->saves[] = [ 'meta' => $this->meta, 'status' => $this->status, 'total' => $this->total, 'in_transaction' => null !== CF_TestState::$tx_snapshot ];
+        CF_TestState::$orders[ $this->id ] = cf_copy( $this );
         return $this->id;
     }
     public function all_meta() { return $this->meta; }
@@ -456,7 +479,18 @@ class WC_Order {
 
 /** Core's, for a plain number and a count of decimals. */
 function wc_format_decimal( $number, $dp = false ) { return number_format( (float) $number, (int) $dp, '.', '' ); }
-function wc_get_order( $id ) { return CF_TestState::$orders[ $id ] ?? false; }
+/** Core reads the order again on every call. A test asks for that with $fresh_orders; the others watch the one object. */
+function wc_get_order( $id ) { return isset( CF_TestState::$orders[ $id ] ) ? cf_copy( CF_TestState::$orders[ $id ] ) : false; }
+function cf_copy( $o ) { return CF_TestState::$fresh_orders ? unserialize( serialize( $o ) ) : $o; }
+
+/** WC_Order_Item, for the three kinds an order edit touches. */
+class CF_Test_Item {
+    public function __construct( public int $id, public string $type, public string $key, public float $total, public $quantity = 1, public array $meta = [] ) {}
+    public function get_id() { return $this->id; }
+    public function get_method_id() { return $this->key; }
+    public function get_name() { return $this->key; }
+    public function get_meta( $k ) { return $this->meta[ $k ] ?? ''; }
+}
 
 /** The registered statuses: core's list plus CashFlow's own (class-statuses.php). */
 function wc_get_order_statuses() {
@@ -581,7 +615,7 @@ function WC() { return new CF_Test_WC(); }
 function wc_transaction_query( $type = 'start', $force = false ) {
     CF_TestState::$tx[] = $type;
     if ( 'start' === $type ) {
-        CF_TestState::$tx_snapshot = CF_TestState::$tx_snapshot ?? CF_TestState::$orders;
+        CF_TestState::$tx_snapshot = CF_TestState::$tx_snapshot ?? cf_copy( CF_TestState::$orders );
     } elseif ( 'rollback' === $type ) {
         CF_TestState::$orders = CF_TestState::$tx_snapshot ?? CF_TestState::$orders;
         CF_TestState::$tx_snapshot = null;
@@ -599,6 +633,7 @@ class WP_REST_Request implements ArrayAccess {
     // body params are a separate bag that get_param() resolves for any method;
     // collapsing them into one map is faithful for every read the plugin makes.
     // REPLACES the bag, exactly like core — not a merge.
+    public function get_body_params() { return $this->p; }
     public function set_body_params( $params ) { $this->p = (array) $params; }
     public function get_param( $k ) { return $this->p[ $k ] ?? null; }
     public function offsetExists( $k ): bool { return isset( $this->p[ $k ] ); }
@@ -689,9 +724,15 @@ class WC_REST_Orders_Controller {
                 throw new WC_Data_Exception( 'order_invalid_currency', 'Invalid currency code', 400 );
             }
         } else {
-            $order = ( $id > 0 && isset( CF_TestState::$orders[ $id ] ) )
-                ? CF_TestState::$orders[ $id ]
-                : new WC_Order( $id > 0 ? $id : CF_TestState::$next_id++ );
+            $order = $id > 0 ? wc_get_order( $id ) : false;
+            if ( ! $order ) { throw new RuntimeException( "harness: no order $id" ); }   // core throws too
+            foreach ( [ 'shipping_lines' => 'shipping', 'line_items' => 'line_item', 'fee_lines' => 'fee' ] as $list => $type ) {
+                foreach ( (array) $request->get_param( $list ) as $line ) { self::set_line( $order, $type, $line ); }
+            }
+            foreach ( [ 'billing', 'shipping' ] as $which ) {
+                $order->address[ $which ] = array_merge( $order->address[ $which ], (array) $request->get_param( $which ) );
+            }
+            if ( null !== $request->get_param( 'payment_method' ) ) { $order->payment_method = $request->get_param( 'payment_method' ); }
         }
         CF_TestState::$created[] = self::request_to_body( $request );
         foreach ( (array) $request->get_param( 'meta_data' ) as $m ) {
@@ -700,7 +741,34 @@ class WC_REST_Orders_Controller {
         // Status is DELIBERATELY not applied — see the class docblock.
         return $order;
     }
-    protected function calculate_coupons( $request, $order ) { return true; }
+    /** Core's set_item and remove_item: null in a key, or the integer 0, removes. */
+    private static function set_line( $order, $type, array $line ) {
+        $id = (int) ( $line['id'] ?? 0 );
+        if ( $id && ! isset( $order->items[ $id ] ) ) {
+            throw new WC_REST_Exception( 'woocommerce_rest_invalid_item_id', 'Order item ID provided is not associated with order.', 400 );
+        }
+        $key = [ 'shipping' => 'method_id', 'fee' => 'name', 'line_item' => 'product_id' ][ $type ];
+        if ( ( array_key_exists( $key, $line ) && null === $line[ $key ] ) || ( isset( $line['quantity'] ) && 0 === $line['quantity'] ) ) {
+            unset( $order->items[ $id ] );
+            return;
+        }
+        if ( $id ) {
+            $item = $order->items[ $id ];
+            foreach ( [ 'quantity', 'total' ] as $prop ) { if ( isset( $line[ $prop ] ) ) { $item->$prop = $line[ $prop ]; } }
+            CF_TestState::$orders[ $order->get_id() ]->items[ $id ] = cf_copy( $item );   // core: $item->save(), at once
+            return;
+        }
+        $new = CF_TestState::$next_id++;
+        $order->items[ $new ] = new CF_Test_Item( $new, $type, (string) $line[ $key ], (float) ( $line['total'] ?? 0 ), $line['quantity'] ?? 1,
+            array_column( $line['meta_data'] ?? [], 'value', 'key' ) );
+    }
+    protected function calculate_coupons( $request, $order ) {
+        foreach ( (array) $request->get_param( 'coupon_lines' ) as $c ) {
+            if ( isset( $c['id'] ) ) { throw new WC_REST_Exception( 'woocommerce_rest_coupon_item_id_readonly', 'Coupon item ID is readonly.', 400 ); }
+            if ( 'gone' === $c['code'] ) { throw new WC_REST_Exception( 'woocommerce_rest_invalid_coupon', 'Coupon "gone" does not exist!', 400 ); }
+        }
+        return true;
+    }
     protected function prepare_object_for_response( $order, $request ) {
         return new class( $order ) {
             public function __construct( private $o ) {}
@@ -709,6 +777,7 @@ class WC_REST_Orders_Controller {
                     'id' => $this->o->get_id(),
                     'number' => $this->o->get_meta( 'cashflow_order_number' ) ?: (string) $this->o->get_id(),
                     'status' => $this->o->get_status(),
+                    'total'  => $this->o->get_total(),
                 ];
             }
         };
@@ -726,6 +795,7 @@ class WC_REST_Orders_Controller {
 }
 
 require_once __DIR__ . '/../includes/class-order-applier.php';
+require_once __DIR__ . '/../includes/class-order-state.php';
 require_once __DIR__ . '/../includes/class-orders.php';   // every tick calls it
 
 // ── the shared assertion helper ───────────────────────────────────────────

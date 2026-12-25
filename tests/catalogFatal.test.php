@@ -89,7 +89,7 @@ CF_TestState::$options            = $left['options'];
 CF_TestState::$catalog_queue      = $left['queue'];
 CF_TestState::$catalog_queue_next = $left['next'];
 CF_TestState::$catalog_tables     = $left['tables'];
-CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'jobs' => [], 'commands' => [] ] ];
+CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'order_states' => [], 'commands' => [] ] ];
 ( new CashFlow_Sync_Pull() )->tick();
 $polls = array_values( array_filter( CF_TestState::$api_calls, function ( $c ) { return '/plugin/sync/poll' === $c['endpoint']; } ) );
 ok( 'one poll, as always', 1 === count( $polls ) );

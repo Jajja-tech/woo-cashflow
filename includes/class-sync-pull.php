@@ -4,33 +4,17 @@ defined( 'ABSPATH' ) || exit;
 /**
  * CashFlow_Sync_Pull
  *
- * Pull-based order-edit sync: CashFlow → WooCommerce (R1b of the sync
- * redesign). The backend queues an order edit as a JOB; this class polls
- * for jobs once a minute, applies each one through WooCommerce's OWN REST
- * order machinery (never hand-rolled money math), and acks each job with
- * the outcome + the full REST-serialized order.
+ * Asks CashFlow once a minute what this store has to do, does it, and answers
+ * with the result: orders that changed in CashFlow (CashFlow_Order_State),
+ * orders made there (create), courier details, and which orders CashFlow wants
+ * to be sent.
  *
- * WHY PULL, NOT PUSH: the backend's direct writes to wp-json are
- * intermittently answered by the host's bot-challenge edge (SiteGround
- * Anti-Bot, Cloudflare IP scoring) INSTEAD of WordPress — a datacenter-IP
- * problem no header fix permanently solves. An outbound request from this
- * site to CashFlow has no such wall.
+ * WHY THE STORE ASKS: a request from CashFlow's server to wp-json is now and
+ * then answered by the host's bot protection instead of WordPress (SiteGround
+ * Anti-Bot, Cloudflare). A request from this site to CashFlow has no such wall.
  *
- * THE TWO WALLS AGAINST DOUBLE-APPLYING (the doubling bug this system
- * exists to prevent):
- *   1. Reconcile: shipping/fee lines arrive ID-LESS from the backend (it
- *      cannot know live WC item ids). Passing an id-less line to WC APPENDS
- *      a duplicate, so desired lines are matched to existing lines by key
- *      (method_id / name) in PHP first — mirror of the backend's
- *      reconcileLinesByKey (woocommerce.adapter.js).
- *   2. Idempotence: every applied job stamps `cashflow_sync_key` order meta
- *      in the SAME save as the economics. A redelivered job (lease expiry,
- *      lost ack) whose sync_key already matches acks `already_applied`
- *      without touching the order.
- *
- * Plus the conflict guard: the user's explicit no-last-write-wins decision.
- * If the order's date_modified moved past the job's base_modified_at, the
- * edit is NOT applied and the backend is told `conflict`.
+ * An answer that gets lost needs nothing here: CashFlow hands the same work out
+ * again, and both kinds of work can be repeated safely.
  *
  * Scheduling uses Action Scheduler (bundled with WooCommerce, which this
  * plugin hard-requires): its claim-locking means two overlapping runners
@@ -41,7 +25,6 @@ class CashFlow_Sync_Pull {
     const TICK_HOOK     = 'cashflow_sync_pull_tick';
     const AS_GROUP      = 'cashflow';
     const STATS_OPTION  = 'cashflow_sync_pull_stats';
-    const SYNC_KEY_META = 'cashflow_sync_key';
     const POLL_LIMIT    = 3;
 
     /**
@@ -61,7 +44,9 @@ class CashFlow_Sync_Pull {
     // order.payment@1: those details may carry the advance and the amount to collect.
     // order.push@1 and shipping.report@1: CashFlow_Orders brings the orders and
     // delivery methods that CashFlow asks for in the poll's answer.
-    const SUPPORTS = [ 'order.create@1', 'catalog.push@1', 'courier.meta@1', 'order.payment@1', 'order.push@1', 'shipping.report@1' ];
+    // order.state@1: the poll's answer may carry order_states, which
+    // CashFlow_Order_State puts on the orders.
+    const SUPPORTS = [ 'order.create@1', 'order.state@1', 'catalog.push@1', 'courier.meta@1', 'order.payment@1', 'order.push@1', 'shipping.report@1' ];
     const INTERVAL      = 60; // seconds
 
     public function __construct() {
@@ -156,32 +141,29 @@ class CashFlow_Sync_Pull {
             return; // next tick retries
         }
 
-        // An empty jobs array is a heartbeat — still a successful poll.
-        // Heartbeats update the stats option only, never the sync log
-        // (one row a minute would drown the Activity tab). last_error is
-        // deliberately STICKY — a healthy heartbeat one minute after a
-        // failed job must not erase the evidence the panel exists to show;
-        // only a newer error replaces it.
+        // An answer with no work in it is still a successful poll. It updates
+        // the stats option only, never the sync log (one row a minute would
+        // drown the Activity tab). last_error stays until a newer one replaces
+        // it: a quiet minute must not hide what went wrong before it.
         self::update_stats( [ 'last_poll_at' => gmdate( 'c' ) ] );
 
-        $jobs = ( is_array( $res['data'] ) && isset( $res['data']['jobs'] ) && is_array( $res['data']['jobs'] ) )
-            ? $res['data']['jobs']
+        $states = ( is_array( $res['data'] ) && isset( $res['data']['order_states'] ) && is_array( $res['data']['order_states'] ) )
+            ? $res['data']['order_states']
             : [];
 
-        foreach ( $jobs as $job ) {
-            if ( ! is_array( $job ) || empty( $job['job_id'] ) ) {
-                // Can't even ack a job without its id — log and move on.
-                CashFlow_Plugin::log( 'sync_pull_apply', 'order', 0, 'error', 'Skipped a job with no job_id' );
+        foreach ( $states as $state ) {
+            if ( ! is_array( $state ) || empty( $state['order_id'] ) || empty( $state['version'] ) ) {
+                // Without these there is nothing to answer about.
+                CashFlow_Plugin::log( 'sync_pull_apply', 'order', 0, 'error', 'Skipped an order with no order_id or version' );
                 continue;
             }
-            // Each job in its own try/catch: one poisoned job must not
-            // abort the batch or stop its siblings being acked.
+            // Each in its own try/catch: one bad order must not stop the others.
             try {
-                $result = $this->apply_job( $job );
+                $result = CashFlow_Order_State::apply( $state );
             } catch ( Throwable $e ) {
                 $result = [ 'outcome' => 'failed', 'error' => 'Apply crashed: ' . $e->getMessage() ];
             }
-            $this->ack( $secret, $job, $result );
+            $this->ack( $secret, $state, $result );
         }
 
         $commands = ( is_array( $res['data'] ) && isset( $res['data']['commands'] ) && is_array( $res['data']['commands'] ) )
@@ -273,223 +255,33 @@ class CashFlow_Sync_Pull {
         }
     }
 
-    // ── Apply one job ───────────────────────────────────────────────
-
-    /**
-     * Apply a queued CashFlow edit to the live WC order.
-     *
-     * @param array $job One job from /plugin/sync/poll.
-     * @return array { outcome, error?, order? } — the ack payload pieces.
-     */
-    private function apply_job( $job ) {
-        $external_id = isset( $job['external_id'] ) ? (int) $job['external_id'] : 0;
-        $sync_key    = isset( $job['sync_key'] ) ? (string) $job['sync_key'] : '';
-        if ( $external_id <= 0 || '' === $sync_key ) {
-            return [ 'outcome' => 'failed', 'error' => 'malformed job: external_id and sync_key are required' ];
-        }
-
-        // Belt: the backend filters advance-carrying intents out of this
-        // queue (advance edits are push-only — they have their own money
-        // model in class-advance). If one arrives anyway, refuse loudly.
-        if ( isset( $job['intent']['advance_amount'] ) ) {
-            return [ 'outcome' => 'failed', 'error' => 'advance edits are push-only' ];
-        }
-
-        $applier = self::get_applier();
-        if ( ! $applier ) {
-            return [ 'outcome' => 'failed', 'error' => 'WooCommerce REST controllers unavailable' ];
-        }
-
-        // instanceof WC_Order also excludes refund objects, which
-        // wc_get_order can return for a refund id.
-        $order = wc_get_order( $external_id );
-        if ( ! $order instanceof WC_Order ) {
-            return [ 'outcome' => 'failed', 'error' => 'order not found in WooCommerce' ];
-        }
-
-        // (3b) IDEMPOTENCE — the second wall. A redelivered job (lease
-        // expiry after a lost ack) whose sync_key we already stamped means
-        // the edit IS on this order: report it applied, touch nothing.
-        // Checked BEFORE the conflict guard on purpose: our own apply moved
-        // date_modified past base_modified_at, so a redelivery would
-        // otherwise always read as a conflict.
-        if ( (string) $order->get_meta( self::SYNC_KEY_META ) === $sync_key ) {
-            return [ 'outcome' => 'already_applied', 'order' => $applier->serialize( $order ) ];
-        }
-
-        // (3c) CONFLICT GUARD — no last-write-wins. COMPARES THE MONEY, NOT
-        // THE CLOCK.
-        //
-        // 🔴 THIS COMPARED date_modified UNTIL 2026-08-06 AND PARKED EVERY
-        // SECOND EDIT. date_modified moves on ANY $order->save() — a gateway
-        // flip, a WP cron, another plugin, and above all OUR OWN apply of an
-        // earlier job for the same order. Observed live on 1SH-33009: job 1
-        // applied 09:00:51, job 2 with a byte-identical intent parked 09:03:45
-        // with nothing whatsoever changed. The (3b) idempotence check does not
-        // rescue it, because the second job carries a DIFFERENT sync_key.
-        //
-        // The same mistake was made and fixed twice on the backend the same day
-        // (syncKeyVerdict.js, then inboundFieldMask.js) before anyone noticed it
-        // also lived here. A conflict is only a conflict if the MONEY moved.
-        //
-        // base_modified_at is still accepted and still recorded as evidence on a
-        // parked job — it simply no longer decides anything.
-        $base_total    = isset( $job['base_total'] )    && is_numeric( $job['base_total'] )    ? (float) $job['base_total']    : null;
-        $base_shipping = isset( $job['base_shipping'] ) && is_numeric( $job['base_shipping'] ) ? (float) $job['base_shipping'] : null;
-
-        if ( null !== $base_total || null !== $base_shipping ) {
-            // Money is integer PKR on this fleet; the tolerance absorbs float
-            // noise in the JSON round-trip, never real disagreement.
-            $eps = 0.01;
-            if ( null !== $base_total && abs( (float) $order->get_total() - $base_total ) > $eps ) {
-                return [ 'outcome' => 'conflict', 'error' => 'the order total changed in WooCommerce after this edit was queued' ];
-            }
-            if ( null !== $base_shipping && abs( (float) $order->get_shipping_total() - $base_shipping ) > $eps ) {
-                return [ 'outcome' => 'conflict', 'error' => 'the order shipping changed in WooCommerce after this edit was queued' ];
-            }
-        }
-        // No money base recorded = no check ran. Deliberately NOT falling back
-        // to the clock: that fallback is the defect this replaced.
-
-        $ops  = ( isset( $job['ops'] ) && is_array( $job['ops'] ) ) ? $job['ops'] : [];
-        $body = [ 'id' => $order->get_id() ]; // prepare_object_for_database loads the order from $request['id']
-
-        // line_items pass through VERBATIM — they arrive in the REST v3
-        // dialect already (id = update, id-less = add, quantity 0 = remove).
-        if ( isset( $ops['lineItems'] ) && is_array( $ops['lineItems'] ) ) {
-            $body['line_items'] = $ops['lineItems'];
-        }
-
-        // 🔴 STATUS. Absent until 2026-08-07, and the omission was silent:
-        // the backend's ops carried no status, this body never asked for one,
-        // and the applier had no set_status anywhere — so every confirmation an
-        // operator made in CashFlow was saved into WooCommerce with the status
-        // untouched, acked back stale, and written over their own decision.
-        // 40 reverts across 35 orders in 26 hours, every job acked `applied`.
-        //
-        // `! empty` deliberately: absent and blank are both "assert nothing",
-        // matching buildDesiredOps, which omits the key rather than sending ''.
-        // CashFlow's own vocabulary (booked/shipped/returned) rides verbatim —
-        // class-statuses.php registers those with WooCommerce.
-        if ( ! empty( $ops['status'] ) && is_string( $ops['status'] ) ) {
-            $body['status'] = $ops['status'];
-        }
-
-        if ( ! empty( $ops['paymentMethod'] ) && is_string( $ops['paymentMethod'] ) ) {
-            $body['payment_method']       = $ops['paymentMethod'];
-            $body['payment_method_title'] = self::payment_method_title( $ops['paymentMethod'] );
-        }
-
-        // 🔴 BILLING / SHIPPING — added 2026-08-17, and the omission here was the
-        // last door the address edit could not get through.
-        //
-        // CashFlow's operators retype unusable addresses so a courier can find
-        // the house ("Hfiz.Jamll.matro.asteshan" → "Hafiz Jamal Metro Station").
-        // That edit was sent by DIRECT PUSH from CashFlow's server to the store —
-        // the one hop the host's bot-wall poisons — so it was refused every time
-        // (12 refusals in one morning), and until CashFlow took ownership of the
-        // order the next webhook wrote the customer's raw text back over it.
-        // 1SH-33042 shipped to Peshawar instead of Hangu because of exactly this.
-        //
-        // Nothing in the applier needed changing: billing/shipping go through
-        // WooCommerce's own prepare_object_for_database, which DOES apply them
-        // (unlike status, the one field it skips by design), and the applier
-        // already gates calculate_totals on isset($request['billing']) —
-        // core's own rule, because an address can move a tax or shipping zone.
-        // The body simply never carried them.
-        //
-        // array_key_exists, not `! empty`: an address is a PARTIAL object by
-        // nature (a merchant may correct address_1 and nothing else), so the
-        // absent-vs-present distinction is the contract, exactly as for the line
-        // categories below. WooCommerce merges the given keys over the existing
-        // address, so a partial object updates rather than blanks the rest.
-        if ( array_key_exists( 'billing', $ops ) && is_array( $ops['billing'] ) ) {
-            $body['billing'] = $ops['billing'];
-        }
-        if ( array_key_exists( 'shipping', $ops ) && is_array( $ops['shipping'] ) ) {
-            $body['shipping'] = $ops['shipping'];
-        }
-
-        // (3d) RECONCILE — the first wall. ABSENT key = do not touch that
-        // category at all; [] = remove every existing line; entries =
-        // desired end-state. array_key_exists, not isset: the absent-vs-
-        // present distinction is the whole contract (same absent-vs-empty
-        // discipline as /configure's order_prefix handling in class-rest).
-        if ( array_key_exists( 'shippingLines', $ops ) ) {
-            $body['shipping_lines'] = self::reconcile_lines_by_key(
-                self::existing_lines( $order, 'shipping' ),
-                is_array( $ops['shippingLines'] ) ? $ops['shippingLines'] : [],
-                'method_id'
-            );
-        }
-        if ( array_key_exists( 'feeLines', $ops ) ) {
-            $body['fee_lines'] = self::reconcile_lines_by_key(
-                self::existing_lines( $order, 'fee' ),
-                is_array( $ops['feeLines'] ) ? $ops['feeLines'] : [],
-                'name'
-            );
-        }
-        // Coupons are DELIBERATELY NOT id-reconciled: WC core's
-        // calculate_coupons() rejects any coupon line carrying an id
-        // ("Coupon item ID is readonly.") and already implements desired-
-        // end-state natively — it removes every existing coupon and
-        // re-applies exactly the listed codes. Sending reconciled
-        // {id, code} / {id, code: null} entries would 400 every job.
-        // Codes only; [] correctly strips all coupons.
-        if ( array_key_exists( 'couponLines', $ops ) ) {
-            $body['coupon_lines'] = self::coupon_codes_only( $ops['couponLines'] );
-        }
-
-        // Internal REST request — never over HTTP (loopback HTTP is exactly
-        // the hop the host's bot-wall can poison). set_body_params puts the
-        // payload where WP_REST_Request::get_param resolves it for any
-        // method. Values come from our own authenticated backend, so the
-        // REST schema validation layer (which only runs on dispatched HTTP
-        // requests) is intentionally not re-run here.
-        $request = new WP_REST_Request( 'PUT', '/wc/v3/orders/' . $order->get_id() );
-        $request->set_body_params( $body );
-
-        $applied = $applier->apply( $request, $sync_key );
-        if ( is_wp_error( $applied ) ) {
-            return [ 'outcome' => 'failed', 'error' => $applied->get_error_message() ];
-        }
-
-        // The backend reads date_modified_gmt from this payload for its
-        // sibling-advance bookkeeping — core's serializer provides it.
-        return [ 'outcome' => 'applied', 'order' => $applier->serialize( $applied ) ];
-    }
-
     // ── Ack ─────────────────────────────────────────────────────────
 
     /**
-     * Ack one job. If the ack ITSELF fails (network), log and do NOT
-     * retry in-loop: the backend's lease expiry redelivers the job, and
-     * the sync-key idempotence wall (3b) makes that redelivery safe —
-     * that is exactly why 3b exists.
+     * Answer for one order. A failed answer is logged and NOT retried here:
+     * CashFlow sends the same version again, and it is `already_applied` then.
      */
-    private function ack( $secret, $job, $result ) {
-        $order_id = isset( $job['external_id'] ) ? (int) $job['external_id'] : 0;
+    private function ack( $secret, array $state, array $result ) {
+        $order_id = isset( $state['external_id'] ) ? (int) $state['external_id'] : 0;
         $outcome  = $result['outcome'];
+        $which    = ' (version ' . $state['version'] . ')';
 
-        $body = [ 'job_id' => (string) $job['job_id'], 'outcome' => $outcome ];
-        if ( isset( $result['error'] ) ) { $body['error'] = $result['error']; }
-        if ( isset( $result['order'] ) ) { $body['order'] = $result['order']; }
+        $body = [ 'order_id' => (string) $state['order_id'], 'version' => $state['version'] ] + $result;
+        $res  = CashFlow_Plugin::api_request( '/plugin/sync/ack', 'POST', $body, $secret );
 
-        $res = CashFlow_Plugin::api_request( '/plugin/sync/ack', 'POST', $body, $secret );
-
-        // Outcome bookkeeping — one place for stats + sync-log rows.
-        self::bump_outcome( $outcome, isset( $result['error'] ) ? (string) $result['error'] : '' );
+        $error = isset( $result['error'] ) ? (string) $result['error'] : '';
+        self::bump_outcome( $outcome, $error );
         if ( 'applied' === $outcome ) {
-            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'success', 'Applied CashFlow edit (job ' . $job['job_id'] . ')' );
+            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'success', 'Applied the change from CashFlow' . $which );
         } elseif ( 'already_applied' === $outcome ) {
-            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'success', 'Already applied — redelivery skipped (job ' . $job['job_id'] . ')' );
+            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'success', 'Already applied, nothing to do' . $which );
         } else {
-            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'error', $outcome . ': ' . ( $result['error'] ?? '' ) . ' (job ' . $job['job_id'] . ')' );
+            CashFlow_Plugin::log( 'sync_pull_apply', 'order', $order_id, 'error', $outcome . ': ' . $error . $which );
         }
 
         if ( empty( $res['ok'] ) ) {
             $why = self::describe_failure( $res );
-            CashFlow_Plugin::log( 'sync_pull_ack', 'order', $order_id, 'error', 'Ack failed for job ' . $job['job_id'] . ' (' . $outcome . '): ' . $why );
+            CashFlow_Plugin::log( 'sync_pull_ack', 'order', $order_id, 'error', 'Answer not received by CashFlow, ' . $outcome . $which . ': ' . $why );
             self::update_stats( [ 'last_error' => 'Ack failed: ' . $why ] );
         }
     }
@@ -501,7 +293,7 @@ class CashFlow_Sync_Pull {
      * file can only be parsed once that class is loadable. WC's autoloader
      * (registered when the WooCommerce main file loads) resolves it via
      * class_exists; if that fails, booting the REST server makes WC load
-     * its controllers. Still missing → the job acks failed with a named
+     * its controllers. Still missing: the answer is `failed` with a named
      * reason, never a silent skip.
      */
     public static function get_applier() {
@@ -515,81 +307,6 @@ class CashFlow_Sync_Pull {
             require_once CASHFLOW_PLUGIN_DIR . 'includes/class-order-applier.php';
         }
         return new CashFlow_Order_Applier();
-    }
-
-    // ── Reconcile (mirror of the backend's reconcileLinesByKey) ─────
-
-    /**
-     * Match desired lines to existing lines by the VALUE of $key, so the
-     * request addresses live WC item ids instead of re-appending:
-     *   - desired matching an existing key  → { id: existing, ...desired } (update in place)
-     *   - desired with no match             → { ...desired }               (add — WC creates it)
-     *   - existing with no desired match    → { id, $key: null }           (WC removes a line whose key is null)
-     * Each existing line is consumed at most once (first unmatched wins),
-     * exactly like the backend's `matched` set.
-     */
-    private static function reconcile_lines_by_key( $existing, $desired, $key ) {
-        $ex      = array_values( is_array( $existing ) ? $existing : [] );
-        $de      = array_values( is_array( $desired ) ? $desired : [] );
-        $out     = [];
-        $matched = [];
-
-        foreach ( $de as $d ) {
-            if ( ! is_array( $d ) ) { continue; }
-            $idx = -1;
-            foreach ( $ex as $i => $e ) {
-                if ( isset( $matched[ $i ] ) || ! is_array( $e ) ) { continue; }
-                if ( isset( $e[ $key ], $d[ $key ] ) && (string) $e[ $key ] === (string) $d[ $key ] ) {
-                    $idx = $i;
-                    break;
-                }
-            }
-            if ( $idx >= 0 ) {
-                $matched[ $idx ] = true;
-                $out[] = array_merge( [ 'id' => $ex[ $idx ]['id'] ], $d );
-            } else {
-                $out[] = $d;
-            }
-        }
-        foreach ( $ex as $i => $e ) {
-            if ( ! isset( $matched[ $i ] ) && is_array( $e ) ) {
-                $out[] = [ 'id' => $e['id'], $key => null ];
-            }
-        }
-        return $out;
-    }
-
-    /**
-     * The order's CURRENT lines of one category, reduced to { id, <key> } —
-     * all the reconciler needs. HPOS-safe: WC CRUD item accessors only.
-     */
-    private static function existing_lines( $order, $type ) {
-        $lines = [];
-        foreach ( $order->get_items( $type ) as $item ) {
-            switch ( $type ) {
-                case 'shipping':
-                    $lines[] = [ 'id' => $item->get_id(), 'method_id' => $item->get_method_id() ];
-                    break;
-                case 'fee':
-                    $lines[] = [ 'id' => $item->get_id(), 'name' => $item->get_name() ];
-                    break;
-                case 'coupon':
-                    $lines[] = [ 'id' => $item->get_id(), 'code' => $item->get_code() ];
-                    break;
-            }
-        }
-        return $lines;
-    }
-
-    /** Coupon lines stripped to bare codes — see the readonly-id note above. */
-    private static function coupon_codes_only( $lines ) {
-        $out = [];
-        foreach ( ( is_array( $lines ) ? $lines : [] ) as $line ) {
-            if ( is_array( $line ) && isset( $line['code'] ) && '' !== (string) $line['code'] ) {
-                $out[] = [ 'code' => (string) $line['code'] ];
-            }
-        }
-        return $out;
     }
 
     /**

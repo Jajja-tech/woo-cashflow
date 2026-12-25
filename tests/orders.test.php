@@ -46,7 +46,7 @@ function answers( string $endpoint, ...$bodies ): void {
 }
 function tick( array $reply = [] ): array {
     CF_TestState::$api_calls = [];
-    answers( '/plugin/sync/poll', [ 'jobs' => [], 'commands' => [] ] + $reply );
+    answers( '/plugin/sync/poll', [ 'order_states' => [], 'commands' => [] ] + $reply );
     ( new CashFlow_Sync_Pull() )->tick();
     return calls( '/plugin/sync/poll' )[0];
 }

@@ -79,7 +79,7 @@ connected_store();
 CF_TestState::$payment_gateways = null; // WC()->payment_gateways()->payment_gateways() unavailable
 $out = CashFlow_Sync_Pull::enabled_gateways();
 ok( 'enabled_gateways() itself answers null', null === $out );
-poll_with( [ 'jobs' => [] ] );
+poll_with( [ 'order_states' => [] ] );
 $pull = new CashFlow_Sync_Pull();
 $pull->tick();
 $poll = calls_to( '/plugin/sync/poll' )[0]['body'] ?? [];
@@ -114,7 +114,7 @@ connected_store();
 CF_TestState::$payment_gateways = [ 'cheque' => gw( 'cheque', 'no', 'Cheque Payment' ) ];
 $direct = CashFlow_Sync_Pull::enabled_gateways();
 ok( 'enabled_gateways() itself answers an empty array, not null', is_array( $direct ) && [] === $direct, json_encode( $direct ) );
-poll_with( [ 'jobs' => [] ] );
+poll_with( [ 'order_states' => [] ] );
 $pull = new CashFlow_Sync_Pull();
 $pull->tick();
 $poll = calls_to( '/plugin/sync/poll' )[0]['body'] ?? [];
@@ -127,7 +127,7 @@ CF_TestState::$payment_gateways = [
     'cod'  => gw( 'cod', 'yes', 'Cash on Delivery' ),
     'bacs' => gw( 'bacs', 'yes', 'Direct Bank Transfer' ),
 ];
-poll_with( [ 'jobs' => [] ] );
+poll_with( [ 'order_states' => [] ] );
 $pull = new CashFlow_Sync_Pull();
 $pull->tick();
 $poll = calls_to( '/plugin/sync/poll' )[0]['body'] ?? [];

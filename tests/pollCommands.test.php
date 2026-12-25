@@ -52,22 +52,22 @@ $pull = new CashFlow_Sync_Pull();
 
 echo "── supports is declared on every poll\n";
 connected_store();
-poll_with( [ 'jobs' => [] ] );                 // a heartbeat
-poll_with( [ 'jobs' => [] ] );                 // and another
+poll_with( [ 'order_states' => [] ] );                 // a heartbeat
+poll_with( [ 'order_states' => [] ] );                 // and another
 $pull->tick();
 $pull->tick();
 $polls = calls_to( '/plugin/sync/poll' );
 ok( 'two ticks made two polls', count( $polls ) === 2, count( $polls ) . ' polls' );
 foreach ( $polls as $i => $p ) {
     ok( "poll #" . ( $i + 1 ) . " declares what this version can do",
-        ( $p['body']['supports'] ?? null ) === [ 'order.create@1', 'catalog.push@1', 'courier.meta@1', 'order.payment@1', 'order.push@1', 'shipping.report@1' ], json_encode( $p['body'] ) );
+        ( $p['body']['supports'] ?? null ) === [ 'order.create@1', 'order.state@1', 'catalog.push@1', 'courier.meta@1', 'order.payment@1', 'order.push@1', 'shipping.report@1' ], json_encode( $p['body'] ) );
     ok( "poll #" . ( $i + 1 ) . " still carries version and limit",
         ( $p['body']['version'] ?? null ) === CASHFLOW_VERSION && ( $p['body']['limit'] ?? null ) === 3 );
 }
 
 echo "── a create command is run and acked\n";
 connected_store();
-poll_with( [ 'jobs' => [], 'commands' => [ create_command() ] ] );
+poll_with( [ 'order_states' => [], 'commands' => [ create_command() ] ] );
 ack_ok();
 $pull->tick();
 $acks = calls_to( '/plugin/commands/ack' );

@@ -39,7 +39,7 @@ function lock_store(): void {
     CF_TestState::reset();
     CF_TestState::$products[501] = new WC_Product( 501 );
 }
-function lock_row( string $key = KEY ) { return CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( $key ) ] ?? null; }
+function lock_row( string $key = KEY ) { return CF_TestState::$db_options[ 'cashflow_lock_' . md5( $key ) ] ?? null; }
 function orders_for( string $key = KEY ): int {
     return count( array_filter( CF_TestState::$orders, fn( $o ) => $o->get_meta( 'cashflow_command_key' ) === $key ) );
 }
@@ -58,7 +58,7 @@ $first = $applier->create( lock_cmd() );
 ok( 'run 1 held the lock while it worked', is_string( $lock_during ) && '' !== $lock_during );
 ok( 'run 2, arriving mid-create, did NOT create — it acked failed', ( $second['outcome'] ?? '' ) === 'failed'
     && ( $second['error']['code'] ?? '' ) === 'create_locked', json_encode( $second ) );
-ok( 'with a message saying another run is creating it', str_contains( $second['error']['message'] ?? '', 'Another run is creating' ) );
+ok( 'with a message saying another run is creating it', str_contains( $second['error']['message'] ?? '', 'Another run is working on this order' ) );
 ok( 'run 1 created', ( $first['outcome'] ?? '' ) === 'created', json_encode( $first ) );
 ok( 'exactly ONE WooCommerce order exists', orders_for() === 1, orders_for() . ' orders' );
 ok( 'the lock is released afterwards', null === lock_row(), json_encode( lock_row() ) );
@@ -77,8 +77,8 @@ ok( 'a different key creates alongside it', ( $other['outcome'] ?? '' ) === 'cre
 
 echo "── a stale lock is taken over; a fresh one is not\n";
 lock_store();
-$stale = ( time() - CashFlow_Order_Applier::CREATE_LOCK_STALE_AFTER - 5 ) . ':deadprocess';
-CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( KEY ) ] = $stale;
+$stale = ( time() - CashFlow_Order_Applier::LOCK_STALE_AFTER - 5 ) . ':deadprocess';
+CF_TestState::$db_options[ 'cashflow_lock_' . md5( KEY ) ] = $stale;
 $r = $applier->create( lock_cmd() );
 ok( 'a lock older than the expiry is taken over and the order created', ( $r['outcome'] ?? '' ) === 'created', json_encode( $r ) );
 ok( 'by compare-and-swap on the stale value', (bool) array_filter( CF_TestState::$sql, fn( $q ) => str_starts_with( $q, 'UPDATE' ) ) );
@@ -86,20 +86,20 @@ ok( 'and released afterwards', null === lock_row() );
 
 lock_store();
 $fresh = ( time() - 60 ) . ':stillworking';
-CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( KEY ) ] = $fresh;
+CF_TestState::$db_options[ 'cashflow_lock_' . md5( KEY ) ] = $fresh;
 $r = $applier->create( lock_cmd() );
 ok( 'a lock inside the expiry is NOT taken: failed, nothing created', ( $r['outcome'] ?? '' ) === 'failed'
     && ( $r['error']['code'] ?? '' ) === 'create_locked' && orders_for() === 0, json_encode( $r ) );
 ok( "and the other run's lock is left exactly as it was", lock_row() === $fresh, json_encode( lock_row() ) );
-ok( 'the expiry outlives the backend lease (300s) by a wide margin', CashFlow_Order_Applier::CREATE_LOCK_STALE_AFTER >= 600 );
+ok( 'the expiry outlives the backend lease (300s) by a wide margin', CashFlow_Order_Applier::LOCK_STALE_AFTER >= 600 );
 
 // Two runs find the SAME stale lock. The other one takes it over in the gap
 // between our read and our update; our compare-and-swap must then miss.
 lock_store();
-CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( KEY ) ] = $stale;
+CF_TestState::$db_options[ 'cashflow_lock_' . md5( KEY ) ] = $stale;
 $rival = time() . ':rival';
 CF_TestState::$after_lock_read = function () use ( $rival ) {
-    CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( KEY ) ] = $rival;
+    CF_TestState::$db_options[ 'cashflow_lock_' . md5( KEY ) ] = $rival;
 };
 $r = $applier->create( lock_cmd() );
 ok( 'losing the takeover race to another run: failed, nothing created', ( $r['outcome'] ?? '' ) === 'failed'
@@ -130,7 +130,7 @@ lock_store();
 $taker = ( time() ) . ':takeover';
 CF_TestState::$on_calculate_totals = function () use ( $taker ) {
     CF_TestState::$on_calculate_totals = null;
-    CF_TestState::$db_options[ 'cashflow_create_lock_' . md5( KEY ) ] = $taker;   // another run took it over
+    CF_TestState::$db_options[ 'cashflow_lock_' . md5( KEY ) ] = $taker;   // another run took it over
 };
 $r = $applier->create( lock_cmd() );
 ok( 'it rolls back and reports failed', ( $r['outcome'] ?? '' ) === 'failed' && ( $r['error']['code'] ?? '' ) === 'create_lock_lost', json_encode( $r ) );

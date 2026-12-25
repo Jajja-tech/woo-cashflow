@@ -42,105 +42,94 @@ defined( 'ABSPATH' ) || exit;
 class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
 
     /**
-     * Apply the prepared request to the order and stamp the sync key.
+     * Apply a prepared request to an order that exists.
      *
-     * The sync-key meta rides the SAME final $order->save() as the
-     * economics — the atomicity the backend's idempotence verdict relies
-     * on: if the save happened, the key is on the order; if it didn't,
-     * neither is.
+     * First everything but the status, in one database transaction: WooCommerce
+     * saves each line, the totals and every coupon as it goes, and a run that
+     * stops halfway must leave none of it. Then the status, in a save of its
+     * own, because that save sends the customer's emails: a mail server that is
+     * slow must not hold the order and its products locked, and an email cannot
+     * be taken back.
      *
-     * Coupon-carrying jobs are the one exception, and the stamp is placed
-     * AFTER calculate_coupons because of it: remove_coupon/apply_coupon
-     * SAVE the order internally (core's own fragmentation, verified in
-     * trunk), and any save persists ALL staged changes — items and meta
-     * alike. Stamping first would let a mid-coupon failure persist the
-     * key against a HALF-applied edit, and the redelivery would then ack
-     * `already_applied` over partial state: a silent false success. With
-     * the key stamped after, that same failure leaves the key absent
-     * while the partial save has moved date_modified — so the redelivery
-     * surfaces as a LOUD `conflict` a human resolves. Same partial-state
-     * exposure as a real REST PUT; the failure mode is just honest.
-     *
-     * @param WP_REST_Request $request  PUT-shaped request with body params.
-     * @param string          $sync_key The job's idempotence key.
+     * @param WP_REST_Request $request    PUT-shaped request with body params.
+     * @param callable        $stamp      ( WC_Order, bool $complete ): notes on
+     *                                    the order what was done, before a save.
+     * @param callable        $still_ours (): is the order's lock still this run's?
      * @return WC_Order|WP_Error
      */
-    public function apply( WP_REST_Request $request, $sync_key ) {
+    public function apply( WP_REST_Request $request, callable $stamp, callable $still_ours ) {
+        $status = (string) $request['status'];
+        // Core parity (save_object): gateways loaded so gateway hooks fire on save.
+        if ( function_exists( 'WC' ) && is_callable( [ WC(), 'payment_gateways' ] ) ) {
+            WC()->payment_gateways();
+        }
+
+        $beyond_status = array_diff( array_keys( (array) $request->get_body_params() ), [ 'id', 'status' ] );
+        if ( $beyond_status ) {
+            $problem = $this->save_all_but_status( $request, $stamp, $still_ours );
+            if ( $problem ) { return $problem; }
+        }
+
+        // Read again: what was just saved, not this process's copy of it.
+        $order = wc_get_order( (int) $request['id'] );
+        if ( ! $order instanceof WC_Order ) {
+            return new WP_Error( 'order_gone', 'order not found in WooCommerce' );
+        }
+        try {
+            if ( '' !== $status ) { $order->set_status( $status ); }
+            $stamp( $order, true );
+            $order->save();
+        } catch ( WC_Data_Exception $e ) {
+            return new WP_Error( $e->getErrorCode(), $e->getMessage() );
+        }
+
+        // The legacy data store does not refresh date_modified in memory on
+        // save, so what goes to CashFlow is read again.
+        $saved = wc_get_order( $order->get_id() );
+        return $saved instanceof WC_Order ? $saved : $order;
+    }
+
+    /** @return WP_Error|null What went wrong; then nothing was kept. */
+    private function save_all_but_status( WP_REST_Request $request, callable $stamp, callable $still_ours ) {
+        $problem = null;
+        wc_transaction_query( 'start' );
         try {
             $order = $this->prepare_object_for_database( $request, false );
             if ( is_wp_error( $order ) ) {
-                return $order;
-            }
-
-            // Core parity (save_object): gateways loaded so gateway hooks
-            // fire on save.
-            if ( function_exists( 'WC' ) && is_callable( [ WC(), 'payment_gateways' ] ) ) {
-                WC()->payment_gateways();
-            }
-
-            // Core parity: totals recalculate ONLY when the request touched
-            // lines or addresses — save_object's exact isset() gate. An
-            // unconditional recalc would let a paymentMethod-only job
-            // rewrite totals and re-run taxes (current rates, current
-            // settings) on an order whose totals were manually set — money
-            // moved by an edit that never mentioned money.
-            if ( isset( $request['billing'] ) || isset( $request['shipping'] )
-                || isset( $request['line_items'] ) || isset( $request['shipping_lines'] )
-                || isset( $request['fee_lines'] ) || isset( $request['coupon_lines'] ) ) {
-                $order->calculate_totals( true );
-            }
-
-            // Coupons only when the request carries coupon_lines — v3's
-            // calculate_coupons self-gates the same way in core's save_object.
-            // It THROWS WC_REST_Exception on any invalid coupon (caught
-            // below); is_wp_error kept as belt for future WC versions.
-            if ( null !== $request->get_param( 'coupon_lines' ) ) {
+                $problem = $order;
+            } else {
+                // Core's own gate: totals only when lines or an address were
+                // sent. A new payment method must not move the money.
+                foreach ( [ 'billing', 'shipping', 'line_items', 'shipping_lines', 'fee_lines', 'coupon_lines' ] as $key ) {
+                    if ( isset( $request[ $key ] ) ) { $order->calculate_totals( true ); break; }
+                }
+                // Throws for a coupon this store does not accept.
                 $coupons = $this->calculate_coupons( $request, $order );
                 if ( is_wp_error( $coupons ) ) {
-                    return $coupons;
+                    $problem = $coupons;
+                } else {
+                    $stamp( $order, false );
+                    $order->save();
+                    if ( ! $still_ours() ) {
+                        $problem = new WP_Error( 'lock_lost', 'This run took so long that another one took over; nothing was saved.' );
+                    }
                 }
             }
-
-            // 🔴 STATUS — the one field prepare_object_for_database NEVER
-            // applies. Both the V2 and V3 controllers carry the same comment
-            // ("Status change should be done later so transitions have new
-            // data") and core sets it in save_object(), which this class
-            // deliberately bypasses. So a status in the request silently
-            // evaporated: the order saved with its old status, the ack
-            // reported that old status, and the backend wrote it back over the
-            // operator's confirmation. Live 2026-08-06→07: 40 reverts, 35
-            // orders, every job acked `applied` and nothing logged anywhere.
-            //
-            // Set here — after coupons, before the save — which is exactly
-            // where core puts it, so the transition hooks see the new data and
-            // the status persists on the SAME save as the economics.
-            if ( ! empty( $request['status'] ) ) {
-                $order->set_status( (string) $request['status'] );
-            }
-
-            // Stamped AFTER coupons, BEFORE the save — see the docblock.
-            $order->update_meta_data( 'cashflow_sync_key', (string) $sync_key );
-
-            $order->save();
-
-            // Re-read, exactly like core's save_object returns
-            // get_object(): the legacy (non-HPOS) data store writes a fresh
-            // post_modified to the DB on save WITHOUT refreshing the
-            // in-memory object (verified in trunk: only the HPOS store
-            // calls set_date_modified during save). Serializing $order
-            // directly would ack a STALE date_modified_gmt — and the
-            // backend, basing the next job on it, would false-conflict
-            // every subsequent edit on legacy-storage stores.
-            $saved = wc_get_order( $order->get_id() );
-            return $saved instanceof WC_Order ? $saved : $order;
-        } catch ( WC_REST_Exception $e ) {
-            // Must precede the WC_Data_Exception catch: WC_REST_Exception
-            // EXTENDS WC_Data_Exception in core, so the general catch would
-            // otherwise shadow this one.
-            return new WP_Error( $e->getErrorCode(), $e->getMessage(), [ 'status' => $e->getCode() ] );
-        } catch ( WC_Data_Exception $e ) {
-            return new WP_Error( $e->getErrorCode(), $e->getMessage(), $e->getErrorData() );
+        } catch ( WC_Data_Exception $e ) {   // WC_REST_Exception extends it
+            $problem = new WP_Error( $e->getErrorCode(), $e->getMessage() );
+        } catch ( Throwable $e ) {
+            $problem = new WP_Error( 'exception', $e->getMessage() );
         }
+
+        if ( ! $problem ) {
+            wc_transaction_query( 'commit' );
+            return null;
+        }
+        wc_transaction_query( 'rollback' );
+        // The object cache does not roll back. It may hold lines, totals and
+        // stock that no longer exist, under many different keys.
+        wp_cache_flush();
+        return $problem;
     }
 
     // ── Create (command order.create@1) ─────────────────────────────
@@ -215,7 +204,7 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
         // the backend's lease, and the redelivery) could both find no key and
         // both create — two WooCommerce orders, stock reduced twice. The lock
         // is held across lookup, create and commit, and released always.
-        $lock = self::acquire_create_lock( $key );
+        $lock = self::acquire_lock( $key );
         if ( ! is_string( $lock ) ) {
             // Never create without it. `failed` makes the backend retry; by
             // then the other run has committed and the lookup answers
@@ -225,7 +214,7 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
         try {
             return $this->create_locked( $command, $key, $lock );
         } finally {
-            self::release_create_lock( $key, $lock );
+            self::release_lock( $key, $lock );
         }
     }
 
@@ -263,15 +252,9 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
         foreach ( $o['line_items'] as $i => $li ) {
             $pid = (int) ( $li['product_id'] ?? 0 );
             $vid = (int) ( $li['variation_id'] ?? 0 );
-            $use = $vid > 0 ? $vid : $pid;
-            $product = $use > 0 ? wc_get_product( $use ) : false;
-            if ( ! $product || 'trash' === $product->get_status() ) {
-                return self::create_result( 'rejected', null, 'invalid_product',
-                    sprintf( 'Line %d: product #%d does not exist in this store.', $i + 1, $use ) );
-            }
-            if ( $vid > 0 && $pid > 0 && (int) $product->get_parent_id() !== $pid ) {
-                return self::create_result( 'rejected', null, 'invalid_product',
-                    sprintf( 'Line %d: variation #%d does not belong to product #%d.', $i + 1, $vid, $pid ) );
+            $problem = self::product_problem( $pid, $vid );
+            if ( $problem ) {
+                return self::create_result( 'rejected', null, 'invalid_product', sprintf( 'Line %d: %s', $i + 1, $problem ) );
             }
         }
 
@@ -337,11 +320,11 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
             // payment_complete() would record a payment nobody made.
             $order->save();
 
-            // Still ours? A run that stalled past CREATE_LOCK_STALE_AFTER has
+            // Still ours? A run that stalled past LOCK_STALE_AFTER has
             // had its lock taken over, and the run that took it may be
             // creating the same order right now. Refuse to commit rather than
             // race it: roll back and let the backend's retry find the winner.
-            if ( ! self::still_holds_create_lock( $key, $lock ) ) {
+            if ( ! self::still_holds_lock( $key, $lock ) ) {
                 wc_transaction_query( 'rollback' );
                 $started = false;
                 return self::create_result( 'failed', null, 'create_lock_lost',
@@ -500,10 +483,10 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
         return null;
     }
 
-    // ── The create lock ─────────────────────────────────────────────
+    // ── The lock ─────────────────────────────────────────────
     //
-    // A row in the options table, named for the idempotency key, taken with
-    // `INSERT IGNORE`: the unique index on option_name makes exactly one
+    // A row in the options table, named for what it locks (a create command's
+    // key, or an order), taken with `INSERT IGNORE`: the unique index on option_name makes exactly one
     // concurrent insert succeed, on every MySQL/MariaDB host and across every
     // connection. Deliberately NOT add_option(): it checks the cache and then
     // runs INSERT … ON DUPLICATE KEY UPDATE (wp-includes/option.php), which
@@ -522,16 +505,16 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
      * must outlive any run the backend still considers in flight, or the
      * redelivery would take it while the first run is still working.
      */
-    const CREATE_LOCK_STALE_AFTER = 900;
+    const LOCK_STALE_AFTER = 900;
 
-    private static function create_lock_name( $key ) {
-        return 'cashflow_create_lock_' . md5( (string) $key );
+    private static function lock_name( $key ) {
+        return 'cashflow_lock_' . md5( (string) $key );
     }
 
     /** @return string|array The token held, or [ 'message' => why not ]. */
-    private static function acquire_create_lock( $key ) {
+    public static function acquire_lock( $key ) {
         global $wpdb;
-        $name  = self::create_lock_name( $key );
+        $name  = self::lock_name( $key );
         $now   = time();
         $token = $now . ':' . bin2hex( random_bytes( 8 ) );
 
@@ -540,10 +523,10 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
             $name, $token
         ) );
         if ( false === $inserted ) {
-            return [ 'message' => 'Could not take the create lock (database error); nothing was created.' ];
+            return [ 'message' => 'Could not lock the order (database error); nothing was changed.' ];
         }
         if ( 1 === (int) $inserted ) {
-            return $token;
+            return self::held_until_the_end( $key, $token );
         }
 
         // Someone holds it. Take it over only if it is stale, and only by
@@ -553,36 +536,59 @@ class CashFlow_Order_Applier extends WC_REST_Orders_Controller {
             "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name
         ) );
         if ( null === $held ) {
-            return [ 'message' => 'Could not take the create lock (it vanished mid-check); nothing was created.' ];
+            return [ 'message' => 'Could not lock the order (its lock vanished mid-check); nothing was changed.' ];
         }
         $held_at = (int) strtok( (string) $held, ':' );
-        if ( $now - $held_at <= self::CREATE_LOCK_STALE_AFTER ) {
-            return [ 'message' => sprintf( 'Another run is creating this order right now (locked %ds ago); nothing was created.', max( 0, $now - $held_at ) ) ];
+        if ( $now - $held_at <= self::LOCK_STALE_AFTER ) {
+            return [ 'message' => sprintf( 'Another run is working on this order right now (locked %ds ago); nothing was changed.', max( 0, $now - $held_at ) ) ];
         }
         $taken = $wpdb->query( $wpdb->prepare(
             "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
             $token, $name, $held
         ) );
         if ( 1 === (int) $taken ) {
-            return $token;
+            return self::held_until_the_end( $key, $token );
         }
-        return [ 'message' => 'Another run took over the expired create lock first; nothing was created.' ];
+        return [ 'message' => 'Another run took over the expired lock first; nothing was changed.' ];
     }
 
-    private static function still_holds_create_lock( $key, $token ) {
+    /**
+     * PHP runs `finally` for an exception, not when it stops for a time or
+     * memory limit. A shutdown function runs then too, so the next try does not
+     * have to wait for the lock to expire.
+     */
+    private static function held_until_the_end( $key, $token ) {
+        register_shutdown_function( [ __CLASS__, 'release_lock' ], $key, $token );
+        return $token;
+    }
+
+    public static function still_holds_lock( $key, $token ) {
         global $wpdb;
         return $token === $wpdb->get_var( $wpdb->prepare(
-            "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::create_lock_name( $key )
+            "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::lock_name( $key )
         ) );
     }
 
     /** Deletes the lock only if it is still ours — never a takeover's. */
-    private static function release_create_lock( $key, $token ) {
+    public static function release_lock( $key, $token ) {
         global $wpdb;
         $wpdb->query( $wpdb->prepare(
             "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-            self::create_lock_name( $key ), $token
+            self::lock_name( $key ), $token
         ) );
+    }
+
+    /** Why this product cannot go on an order, or null. */
+    public static function product_problem( $product_id, $variation_id ) {
+        $use     = $variation_id > 0 ? $variation_id : $product_id;
+        $product = $use > 0 ? wc_get_product( $use ) : false;
+        if ( ! $product || 'trash' === $product->get_status() ) {
+            return sprintf( 'product #%d does not exist in this store.', $use );
+        }
+        if ( $variation_id > 0 && $product_id > 0 && (int) $product->get_parent_id() !== $product_id ) {
+            return sprintf( 'variation #%d does not belong to product #%d.', $variation_id, $product_id );
+        }
+        return null;
     }
 
     /** Is $key on the order.create@1 meta allow-list? */

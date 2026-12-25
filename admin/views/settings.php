@@ -197,7 +197,6 @@ $cf_cat    = $connected && class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog
         $eps  = [
           ['POST', '/order-status', 'Change an order status'],
           ['POST', '/update-stock', 'Change product stock'],
-          ['POST', '/courier-meta', 'Save courier details on an order'],
           ['GET',  '/ping',         'Check the site answers'],
           ['GET',  '/status',       'Check the plugin and connection'],
         ];

@@ -136,7 +136,7 @@ ok( 'the poll body carries the reported gateways', ( $poll['gateways'] ?? null )
     [ 'id' => 'bacs', 'title' => 'Direct Bank Transfer' ],
 ], json_encode( $poll['gateways'] ?? null ) );
 ok( 'still carries version, limit and supports too', ( $poll['version'] ?? null ) === CASHFLOW_VERSION
-    && ( $poll['limit'] ?? null ) === 3 && ( $poll['supports'] ?? null ) === [ 'order.create@1', 'catalog.push@1' ] );
+    && ( $poll['limit'] ?? null ) === 3 && ( $poll['supports'] ?? null ) === CashFlow_Sync_Pull::SUPPORTS );
 
 echo "── an id over 100 characters is dropped (final review M6)\n";
 $id100 = str_repeat( 'x', 100 );

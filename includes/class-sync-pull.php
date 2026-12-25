@@ -56,7 +56,9 @@ class CashFlow_Sync_Pull {
     // learns what a store can do; the frontend shows "Resend catalogue" only
     // for a store that has declared it. It is NOT a command capability —
     // run_command still refuses anything but order.create.
-    const SUPPORTS = [ 'order.create@1', 'catalog.push@1' ];
+    // courier.meta@1: the poll reply may carry courier details, which
+    // CashFlow_Courier_Details saves.
+    const SUPPORTS = [ 'order.create@1', 'catalog.push@1', 'courier.meta@1' ];
     const INTERVAL      = 60; // seconds
 
     public function __construct() {
@@ -191,6 +193,10 @@ class CashFlow_Sync_Pull {
                 $result = [ 'outcome' => 'failed', 'error' => [ 'code' => 'exception', 'message' => 'Command crashed: ' . $e->getMessage() ] ];
             }
             $this->ack_command( $secret, $command, $result );
+        }
+
+        if ( isset( $res['data']['courier_details'] ) && is_array( $res['data']['courier_details'] ) ) {
+            CashFlow_Courier_Details::run( $res['data']['courier_details'], $secret );
         }
     }
 

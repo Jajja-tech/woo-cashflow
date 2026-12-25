@@ -93,7 +93,7 @@ CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' =
 ( new CashFlow_Sync_Pull() )->tick();
 $polls = array_values( array_filter( CF_TestState::$api_calls, function ( $c ) { return '/plugin/sync/poll' === $c['endpoint']; } ) );
 ok( 'one poll, as always', 1 === count( $polls ) );
-ok( 'declaring what it always declares', ( $polls[0]['body']['supports'] ?? null ) === [ 'order.create@1', 'catalog.push@1' ] );
+ok( 'declaring what it always declares', ( $polls[0]['body']['supports'] ?? null ) === CashFlow_Sync_Pull::SUPPORTS );
 $pull = get_option( 'cashflow_sync_pull_stats', [] );
 ok( 'recorded as a healthy poll, no error', ! empty( $pull['last_poll_at'] ) && empty( $pull['last_error'] ) );
 

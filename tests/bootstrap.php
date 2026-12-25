@@ -447,6 +447,8 @@ class WC_Order {
         return $this->id;
     }
     public function all_meta() { return $this->meta; }
+    public array $notes = [];                 // [ text, shown to the customer? ]
+    public function add_order_note( $note, $is_customer_note = 0 ) { $this->notes[] = [ $note, (bool) $is_customer_note ]; }
 }
 
 function wc_get_order( $id ) { return CF_TestState::$orders[ $id ] ?? false; }

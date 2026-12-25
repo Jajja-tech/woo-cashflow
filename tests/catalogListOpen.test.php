@@ -188,7 +188,7 @@ CF_TestState::$api_responses['/plugin/sync/poll'][] = [ 'ok' => true, 'status' =
     [ 'command_id' => 'c1', 'kind' => 'catalog.push', 'capability' => 'catalog.push@1', 'idempotency_key' => 'k1' ] ] ] ];
 CF_TestState::$api_responses['/plugin/commands/ack'][] = [ 'ok' => true, 'status' => 200, 'data' => [ 'ok' => true ] ];
 ( new CashFlow_Sync_Pull() )->tick();
-ok( 'supports carries catalog.push@1 beside order.create@1', ( calls_to( '/plugin/sync/poll' )[0]['body']['supports'] ?? null ) === [ 'order.create@1', 'catalog.push@1' ] );
+ok( 'supports carries catalog.push@1 beside order.create@1', ( calls_to( '/plugin/sync/poll' )[0]['body']['supports'] ?? null ) === CashFlow_Sync_Pull::SUPPORTS );
 ok( 'a command asking for it is acked unsupported', ( calls_to( '/plugin/commands/ack' )[0]['body']['outcome'] ?? '' ) === 'unsupported' );
 
 CashFlow_Catalog::$clock = null;

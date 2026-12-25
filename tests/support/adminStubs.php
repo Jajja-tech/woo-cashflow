@@ -13,7 +13,6 @@ function wp_verify_nonce( $nonce, $action ) { return 'nonce-' . $action === $non
 function wp_nonce_field( $action, $name ) { echo '<input type="hidden" name="' . $name . '" value="nonce-' . $action . '">'; }
 function selected( $a, $b, $echo = true ) { return (string) $a === (string) $b ? ' selected="selected"' : ''; }
 function wp_kses_post( $s ) { return $s; }
-function wc_format_decimal( $v, $dp = 2 ) { return number_format( (float) $v, $dp, '.', '' ); }
 function wp_generate_password( $n, $special = true ) { return str_repeat( 'x', $n ); }
 function wp_send_json_error( $data, $status = 200 ) { $GLOBALS['cf_json'] = [ 'success' => false, 'data' => $data, 'status' => $status ]; throw new CF_JsonSent(); }
 function wp_send_json_success( $data ) { $GLOBALS['cf_json'] = [ 'success' => true, 'data' => $data, 'status' => 200 ]; throw new CF_JsonSent(); }

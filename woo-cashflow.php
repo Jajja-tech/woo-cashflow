@@ -3,7 +3,7 @@
  * Plugin Name: CashFlow Sync
  * Plugin URI:  https://cashflow.pk
  * Description: Keeps your orders, products and courier details the same in WooCommerce and CashFlow.pk.
- * Version:     6.14.0
+ * Version:     6.15.0
  * Update URI:  https://github.com/Jajja-tech/woo-cashflow
  * Author:      CashFlow.pk
  * Author URI:  https://cashflow.pk
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────
-define( 'CASHFLOW_VERSION',    '6.14.0' );
+define( 'CASHFLOW_VERSION',    '6.15.0' );
 define( 'CASHFLOW_PLUGIN_FILE', __FILE__ );
 define( 'CASHFLOW_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CASHFLOW_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
@@ -152,6 +152,8 @@ class CashFlow_Plugin {
                 // by CashFlow_Sync_Pull once that parent is loadable.
                 'includes/class-sync-pull.php',
                 'includes/class-courier-details.php',
+                // New orders and delivery methods, brought to CashFlow.
+                'includes/class-orders.php',
                 // The catalogue: product changes pushed to CashFlow by its own job.
                 'includes/class-catalog.php',
                 // Pictures CashFlow could not fetch, read from uploads and sent.
@@ -180,6 +182,7 @@ class CashFlow_Plugin {
                 'CashFlow_Advance',
                 'CashFlow_REST',
                 'CashFlow_Sync_Pull',
+                'CashFlow_Orders',
                 'CashFlow_Catalog',
                 'CashFlow_Media',
             ];
@@ -238,9 +241,11 @@ class CashFlow_Plugin {
         // deactivation time, there is nothing to unschedule anyway.
         if ( function_exists( 'as_unschedule_all_actions' ) ) {
             as_unschedule_all_actions( 'cashflow_sync_pull_tick' );
-            // The catalogue job, in its own group. Its class is required here
+            // The other jobs, each in its own group. Their classes are required here
             // because deactivation can run in a request whose plugins_loaded
             // never booted the modules.
+            require_once CASHFLOW_PLUGIN_DIR . 'includes/class-orders.php';
+            as_unschedule_all_actions( CashFlow_Orders::CHECK_HOOK, null, CashFlow_Orders::AS_GROUP );
             require_once CASHFLOW_PLUGIN_DIR . 'includes/class-catalog.php';
             as_unschedule_all_actions( CashFlow_Catalog::TICK_HOOK, [], CashFlow_Catalog::AS_GROUP );
             require_once CASHFLOW_PLUGIN_DIR . 'includes/class-media.php';

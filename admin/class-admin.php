@@ -79,6 +79,7 @@ class CashFlow_Admin {
         'order_status_updated' => 'Order status changed',
         'stock_updated'        => 'Stock changed',
         'courier_meta_updated' => 'Courier details saved',
+        'orders_sent'          => 'Orders sent to CashFlow',
         'sync_pull_poll'       => 'Check for order changes',
         'sync_pull_apply'      => 'Order change from CashFlow',
         'sync_pull_command'    => 'New order from CashFlow',

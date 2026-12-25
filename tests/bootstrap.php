@@ -218,7 +218,7 @@ function as_schedule_single_action( $timestamp, $hook, $args = [], $group = '', 
         }
     }
     $id = count( CF_TestState::$as_singles ) + 1;
-    CF_TestState::$as_singles[ $id ] = [ 'hook' => $hook, 'group' => $group, 'timestamp' => $timestamp, 'status' => 'pending', 'priority' => $priority ];
+    CF_TestState::$as_singles[ $id ] = [ 'hook' => $hook, 'group' => $group, 'timestamp' => $timestamp, 'status' => 'pending', 'priority' => $priority, 'args' => $args ];
     return $id;
 }
 function as_get_scheduled_actions( $args = [], $return_format = 'OBJECT' ) {
@@ -280,10 +280,10 @@ function set_url_scheme( $url, $scheme = null ) {
     return preg_replace( '#^\w+://#', $scheme . '://', $url );
 }
 function get_option( $k, $d = false ) { return CF_TestState::$options[ $k ] ?? $d; }
-function update_option( $k, $v ) { CF_TestState::$options[ $k ] = $v; return true; }
+function update_option( $k, $v, $autoload = null ) { CF_TestState::$options[ $k ] = $v; return true; }
 function get_site_url() { return 'https://example.test'; }
 function get_bloginfo( $show = '' ) { return 'version' === $show ? '7.1.2' : 'https://example.test'; }
-function wp_json_encode( $v ) { return json_encode( $v ); }
+function wp_json_encode( $v, $flags = 0 ) { return json_encode( $v, $flags ); }
 function is_wp_error( $t ) { return $t instanceof WP_Error; }
 function esc_html( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES ); }
 function __( $s, $d = null ) { return $s; }
@@ -384,6 +384,9 @@ class CF_Test_WPDB {
         $this->last_query = $q;
         [ $sql, $a ] = self::split( $q );
         if ( $name = CF_Test_CatalogDB::name_of( $sql ) ) { return CF_Test_CatalogDB::run( 'get_col', $name, $a, $this, $sql ); }
+        // The newest orders, which every poll reads: this shop has none.
+        // orders.test.php runs those statements on a real SQL engine.
+        if ( str_contains( $sql, "post_type = 'shop_order'" ) ) { return []; }
         throw new RuntimeException( "harness: \$wpdb->get_col not modelled: $sql" );
     }
     public function get_results( $q, $output = 'OBJECT' ) {
@@ -451,6 +454,8 @@ class WC_Order {
     public function add_order_note( $note, $is_customer_note = 0 ) { $this->notes[] = [ $note, (bool) $is_customer_note ]; }
 }
 
+/** Core's, for a plain number and a count of decimals. */
+function wc_format_decimal( $number, $dp = false ) { return number_format( (float) $number, (int) $dp, '.', '' ); }
 function wc_get_order( $id ) { return CF_TestState::$orders[ $id ] ?? false; }
 
 /** The registered statuses: core's list plus CashFlow's own (class-statuses.php). */
@@ -556,6 +561,10 @@ class CF_Test_Payment_Gateways {
  * can answer, via CF_TestState::$payment_gateways.
  */
 class CF_Test_WC {
+    /** WC_Shipping: one kind of delivery, for a shop that has set up no zone. */
+    public function shipping() {
+        return new class { public function load_shipping_methods() { return [ 'flat_rate' => new CF_Method( 'flat_rate' ) ]; } };
+    }
     public function payment_gateways() {
         return null === CF_TestState::$payment_gateways
             ? null
@@ -717,6 +726,7 @@ class WC_REST_Orders_Controller {
 }
 
 require_once __DIR__ . '/../includes/class-order-applier.php';
+require_once __DIR__ . '/../includes/class-orders.php';   // every tick calls it
 
 // ── the shared assertion helper ───────────────────────────────────────────
 // 🔴 IT LIVED IN createPath.test.php, so a SECOND test file calling ok() died

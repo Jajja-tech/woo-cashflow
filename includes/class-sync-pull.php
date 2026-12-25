@@ -58,7 +58,10 @@ class CashFlow_Sync_Pull {
     // run_command still refuses anything but order.create.
     // courier.meta@1: the poll reply may carry courier details, which
     // CashFlow_Courier_Details saves.
-    const SUPPORTS = [ 'order.create@1', 'catalog.push@1', 'courier.meta@1' ];
+    // order.payment@1: those details may carry the advance and the amount to collect.
+    // order.push@1 and shipping.report@1: CashFlow_Orders brings the orders and
+    // delivery methods that CashFlow asks for in the poll's answer.
+    const SUPPORTS = [ 'order.create@1', 'catalog.push@1', 'courier.meta@1', 'order.payment@1', 'order.push@1', 'shipping.report@1' ];
     const INTERVAL      = 60; // seconds
 
     public function __construct() {
@@ -141,6 +144,9 @@ class CashFlow_Sync_Pull {
             $poll_body['gateways'] = $gateways;
         }
 
+        $recent = CashFlow_Orders::recent( $secret );
+        if ( null !== $recent ) { $poll_body['recent_orders'] = $recent; }
+
         $res = CashFlow_Plugin::api_request( '/plugin/sync/poll', 'POST', $poll_body, $secret );
 
         if ( empty( $res['ok'] ) ) {
@@ -197,6 +203,10 @@ class CashFlow_Sync_Pull {
 
         if ( isset( $res['data']['courier_details'] ) && is_array( $res['data']['courier_details'] ) ) {
             CashFlow_Courier_Details::run( $res['data']['courier_details'], $secret );
+        }
+
+        if ( is_array( $res['data'] ) ) {
+            CashFlow_Orders::after_poll( $res['data'], $recent, $secret );
         }
     }
 
@@ -494,7 +504,7 @@ class CashFlow_Sync_Pull {
      * its controllers. Still missing → the job acks failed with a named
      * reason, never a silent skip.
      */
-    private static function get_applier() {
+    public static function get_applier() {
         if ( ! class_exists( 'WC_REST_Orders_Controller' ) && function_exists( 'rest_get_server' ) ) {
             rest_get_server(); // fires rest_api_init; idempotent, WC loads its REST controllers
         }

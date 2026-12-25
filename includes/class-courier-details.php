@@ -4,9 +4,9 @@ defined( 'ABSPATH' ) || exit;
 /**
  * CashFlow_Courier_Details
  *
- * Saves the courier, tracking number and parcel status that CashFlow hands
- * out on the one minute poll. CashFlow used to call this site to deliver them,
- * and the site's host refused those calls.
+ * Saves the courier, tracking number, parcel status and payment figures that
+ * CashFlow hands out on the one minute poll. CashFlow used to call this site to
+ * deliver them, and the site's host refused those calls.
  *
  * The other side of the contract is cashflow-backend/src/orderSync/courierDetails.js.
  */
@@ -69,9 +69,30 @@ class CashFlow_Courier_Details {
             $order->update_meta_data( $key, $value );
             $changed = true;
         }
+        if ( ! $changed ) { $note = []; }
+        // The advance and the amount to collect, for the orders list and the
+        // totals (class-advance.php). Zero is a figure, not a missing one.
+        $pay = isset( $entry['payment'] ) && is_array( $entry['payment'] ) ? $entry['payment'] : null;
+        if ( $pay ) {
+            if ( ! is_numeric( $pay['advance_amount'] ?? null ) || ! is_numeric( $pay['cod_amount'] ?? null ) || empty( $pay['payment_status'] ) ) {
+                return [ 'outcome' => 'failed', 'error' => 'CashFlow sent payment figures that are not complete' ];
+            }
+            $figures = [
+                CashFlow_Advance::META_ADVANCE => wc_format_decimal( $pay['advance_amount'], 2 ),
+                CashFlow_Advance::META_COD     => wc_format_decimal( $pay['cod_amount'], 2 ),
+                CashFlow_Advance::META_STATUS  => sanitize_text_field( $pay['payment_status'] ),
+            ];
+            foreach ( $figures as $key => $value ) {
+                if ( (string) $order->get_meta( $key ) === (string) $value ) { continue; }
+                $order->update_meta_data( $key, $value );
+                $changed = true;
+            }
+        }
         if ( ! $changed ) { return [ 'outcome' => 'saved' ]; }
 
         $order->save();
+        // The panel on the order lists the payments themselves, so they need no note.
+        if ( ! $note ) { return [ 'outcome' => 'saved' ]; }
         $order->add_order_note( 'CashFlow update. ' . implode( ' | ', $note ), false ); // private
         CashFlow_Plugin::log( 'courier_meta_updated', 'order', $order->get_id(), 'success', implode( ' | ', $note ) );
         return [ 'outcome' => 'saved' ];

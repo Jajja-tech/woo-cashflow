@@ -17,8 +17,9 @@ version goes to `main` only after its owner said yes to that version.
    server must go first, push only when the server is live.
 5. Check on GitHub that the "release" run is green and the release is there.
 
-A push to `main` without a new version number publishes nothing. A version lower
-than a published one is refused.
+A push to `main` without a new version number publishes nothing. If the published
+release has no `woo-cashflow.zip`, that push adds it, built from the released
+code. A version lower than a published one is refused.
 
 Stores check about twice a day. A store owner can press "Check for updates" on
 the Plugins page to check at once.
@@ -40,12 +41,12 @@ the Plugins page to check at once.
 The plugin must live in `wp-content/plugins/woo-cashflow`. An update keeps the
 folder the plugin is already in, whatever the zip calls it.
 
-A **first install by hand** does not go through the updater. GitHub's own
-"Source code (zip)" unpacks as `woo-cashflow-6.12.0`, so build the zip instead:
-
-```
-git archive --format=zip --prefix=woo-cashflow/ -o woo-cashflow.zip v6.12.0
-```
+A **first install** does not go through the updater. Every release carries
+`woo-cashflow.zip`, built by `bin/publish-release.sh` with the right folder
+name. The app's connect wizard links to the newest one:
+`https://github.com/Jajja-tech/woo-cashflow/releases/latest/download/woo-cashflow.zip`.
+So the name of that file must not change. GitHub's own "Source code (zip)" is
+not for shops: it unpacks as `woo-cashflow-6.12.0`.
 
 ## Taking a release back
 

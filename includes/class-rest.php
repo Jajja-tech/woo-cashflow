@@ -127,6 +127,8 @@ class CashFlow_REST {
         $res = new WP_REST_Response( [
             'version'        => CASHFLOW_VERSION,
             'connected'      => ! empty( $s['connected'] ),
+            // `connected` says this site holds a connection; `state` also says whether CashFlow still accepts it.
+            'state'          => CashFlow_Connection::state(),
             'store_id'       => $s['store_id'] ?? '',
             'wc_version'     => defined( 'WC_VERSION' ) ? WC_VERSION : ( function_exists('WC') ? WC()->version : '' ),
             // The EFFECTIVE prefix — what this site actually stamps on order
@@ -217,6 +219,7 @@ class CashFlow_REST {
             'connected_at' => current_time( 'mysql' ),
             'store_url'    => get_site_url(),
         ] );
+        CashFlow_Connection::settled();
         CashFlow_Plugin::log( 'configure', 'store', 0, 'success', "Configured by backend → store $store_id" );
         return new WP_REST_Response( [ 'ok' => true ], 200 );
     }

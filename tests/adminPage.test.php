@@ -38,6 +38,7 @@ ok( 'every event the plugin logs has words', count( $m[1] ) > 10 && ! $raw, impl
 echo "── the page\n";
 class CashFlow_Sync_Pull { public static function status_summary() { return $GLOBALS['pull']; } }
 class CashFlow_Catalog { public static function status_summary() { return $GLOBALS['cat']; } }
+CF_TestState::$options['cashflow_connection_secret'] = 'sec-1';
 CF_TestState::$options[ CASHFLOW_OPTION_KEY ] = [ 'connected' => true, 'store_id' => 's-1', 'store_url' => 'https://example.test', 'connected_at' => '2026-09-19 15:00:00' ];
 cf_load_real_plugin();
 // The view reads settings through the recorder class, which has none of its own.
@@ -54,5 +55,10 @@ CF_TestState::$options = [];
 $html = cf_printed( function () use ( $view ) { eval( '?>' . $view ); } );
 if ( getenv( 'CF_DUMP' ) ) { file_put_contents( getenv( 'CF_DUMP' ) . '.off', $html ); }
 ok( 'not connected: says so and links to Integrations', str_contains( $html, 'Not connected' ) && str_contains( $html, 'app.cashflow.pk/integrations' ) );
+
+CF_TestState::$options = [ 'cashflow_connection_secret' => 'sec-1', CASHFLOW_OPTION_KEY => [ 'connected' => true ] ];
+CashFlow_Connection::note_answer( [ 'ok' => false, 'status' => 401 ], 'sec-1' );
+$html = cf_printed( function () use ( $view ) { eval( '?>' . $view ); } );
+ok( 'refused by CashFlow: it no longer says Connected', str_contains( $html, 'CashFlow no longer knows this shop' ) && ! str_contains( $html, 'Connected store' ) );
 
 summary();

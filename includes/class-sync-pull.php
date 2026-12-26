@@ -133,6 +133,7 @@ class CashFlow_Sync_Pull {
         if ( null !== $recent ) { $poll_body['recent_orders'] = $recent; }
 
         $res = CashFlow_Plugin::api_request( '/plugin/sync/poll', 'POST', $poll_body, $secret );
+        CashFlow_Connection::note_answer( $res, $secret );
 
         if ( empty( $res['ok'] ) ) {
             $why = self::describe_failure( $res );

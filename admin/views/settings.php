@@ -1,7 +1,9 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 $settings  = CashFlow_Plugin::get_settings();
-$connected = ! empty( $settings['connected'] );
+$state     = CashFlow_Connection::state();
+$connected = CashFlow_Connection::CONNECTED === $state;
+$refused   = CashFlow_Connection::REFUSED === $state;
 $site_url  = CashFlow_Security::get_verified_site_url();
 $cf_pull   = $connected && class_exists( 'CashFlow_Sync_Pull' ) ? CashFlow_Sync_Pull::status_summary() : null;
 $cf_cat    = $connected && class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog::status_summary() : null;
@@ -218,9 +220,16 @@ $cf_cat    = $connected && class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog
   <div class="cf-card">
     <div class="cf-card-header">
       <h2><?php echo cf_icon( 'plug', 16 ); ?> Not connected</h2>
-      <p>This site isn't linked to a CashFlow store yet</p>
+      <p><?php echo $refused ? 'CashFlow no longer knows this shop' : "This site isn't linked to a CashFlow store yet"; ?></p>
     </div>
     <div class="cf-card-body">
+
+      <?php if ( $refused ) : ?>
+      <div class="cf-msg err"><p>
+        This shop was connected, but CashFlow does not accept that connection any more. Orders and products
+        are not being shared. Connect it again to carry on.
+      </p></div>
+      <?php endif; ?>
 
       <p class="cf-guidance-text">
         You connect this site from the CashFlow app. Open the Integrations page in CashFlow
@@ -228,7 +237,7 @@ $cf_cat    = $connected && class_exists( 'CashFlow_Catalog' ) ? CashFlow_Catalog
         with nothing to copy or paste.
       </p>
 
-      <a href="https://app.cashflow.pk/integrations" target="_blank" rel="noopener" class="cf-btn cf-btn-primary">
+      <a href="<?php echo esc_url( CashFlow_Connection::connect_url() ); ?>" target="_blank" rel="noopener" class="cf-btn cf-btn-primary">
         <?php echo cf_icon( 'arrow-up-right', 15 ); ?> Open CashFlow Integrations
       </a>
 

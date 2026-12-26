@@ -308,6 +308,9 @@ class WP_Error {
  */
 if ( ! class_exists( 'CashFlow_Plugin' ) ) {
     class CashFlow_Plugin {
+        public static function get_settings() {
+            return array_merge( [ 'store_id' => '', 'org_id' => '', 'connected' => false, 'connected_at' => '', 'store_url' => '' ], (array) get_option( CASHFLOW_OPTION_KEY, [] ) );
+        }
         public static function api_request( $endpoint, $method = 'GET', $body = null, $token = null, $timeout = 30 ) {
             $call = [ 'endpoint' => $endpoint, 'method' => $method, 'body' => $body, 'token' => $token, 'timeout' => $timeout ];
             CF_TestState::$api_calls[] = $call;
@@ -817,3 +820,6 @@ function summary(): void {
     echo "\n$pass passed, $fail failed\n";
     exit( $fail === 0 ? 0 : 1 );
 }
+
+// The poll tells it what CashFlow answered, so every test that polls needs it.
+require_once __DIR__ . '/../includes/class-connection.php';

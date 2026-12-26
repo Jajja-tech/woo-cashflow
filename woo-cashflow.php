@@ -51,6 +51,7 @@ add_action( 'before_woocommerce_init', function () {
 // Important Files to Load Early (define helpers used by admin views + bootstrap)
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-prefix.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-icons.php';
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-bar.php';
 
 // ── Updates from GitHub releases ───────────────────────────────────
 // A version reaches the stores when it is published as a GitHub release, not
@@ -62,7 +63,7 @@ try {
     error_log( '[CashFlow Sync] Update checker init failed: ' . $e->getMessage() );
 }
 
-// ── Red warning banner when a plugin update is pending ─────────────
+// ── The bar that says a plugin update is pending ───────────────────
 // Reads WordPress's own update-plugins transient (populated by the update
 // checker above), so it appears exactly when WP knows a newer version
 // exists and disappears the moment the store updates. Warns admins that
@@ -94,16 +95,12 @@ function cf_pending_update_notice() {
         self_admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( $plugin_file ) ),
         'upgrade-plugin_' . $plugin_file
     );
-    ?>
-    <div class="notice notice-error" style="border-left-color:#b32d2e;">
-        <p style="font-size:14px; margin:0.7em 0;">
-            <span class="dashicons dashicons-warning" style="color:#b32d2e; vertical-align:text-bottom;"></span>
-            <strong style="color:#b32d2e;">CashFlow Sync update available (v<?php echo esc_html( $new_version ); ?>).</strong>
-            Some sync features may stop working correctly until you update to the latest version.
-            <a href="<?php echo esc_url( $update_url ); ?>" class="button button-primary" style="margin-left:8px;">Update now</a>
-        </p>
-    </div>
-    <?php
+    CashFlow_Bar::show( [
+        'tone'   => 'warning',
+        'title'  => 'CashFlow Sync has an update (' . $new_version . ')',
+        'text'   => 'Some sync features may stop working correctly until you update.',
+        'button' => [ 'Update now', $update_url ],
+    ] );
 }
 
 // ── Activation / Deactivation ─────────────────────────────────────
@@ -139,6 +136,7 @@ class CashFlow_Plugin {
             $files = [
                 'admin/class-admin.php',
                 'includes/class-security.php',
+                'includes/class-connection.php',
                 'includes/class-badge.php',
                 'includes/class-prefix.php',
                 'includes/class-statuses.php',
@@ -200,7 +198,12 @@ class CashFlow_Plugin {
             // Never crash the site — just log and disable gracefully
             error_log( '[CashFlow Sync] Fatal error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() );
             add_action( 'admin_notices', function() use ( $e ) {
-                echo '<div class="error"><p><strong>CashFlow Sync</strong> encountered an error and has been disabled: ' . esc_html( $e->getMessage() ) . '. Please contact support.</p></div>';
+                if ( ! current_user_can( 'activate_plugins' ) && ! current_user_can( 'manage_woocommerce' ) ) { return; }
+                CashFlow_Bar::show( [
+                    'tone'  => 'danger',
+                    'title' => 'CashFlow Sync stopped because of an error',
+                    'text'  => $e->getMessage() . '. Please contact support.',
+                ] );
             } );
         }
     }
@@ -229,8 +232,6 @@ class CashFlow_Plugin {
         dbDelta( $sql );
 
         cf_on_activation();
-
-        set_transient( 'cashflow_activated', true, 30 );
     }
 
     public static function deactivate() {
@@ -257,7 +258,13 @@ class CashFlow_Plugin {
     }
 
     public static function woo_missing_notice() {
-        echo '<div class="error"><p><strong>CashFlow Sync</strong> requires WooCommerce to be active.</p></div>';
+        if ( ! current_user_can( 'activate_plugins' ) ) { return; }
+        CashFlow_Bar::show( [
+            'tone'   => 'danger',
+            'title'  => 'CashFlow Sync needs WooCommerce',
+            'text'   => 'Switch WooCommerce on to use it.',
+            'button' => [ 'See plugins', self_admin_url( 'plugins.php' ) ],
+        ] );
     }
 
     // ── Settings ───────────────────────────────────────────────────

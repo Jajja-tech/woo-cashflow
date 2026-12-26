@@ -10,7 +10,9 @@ class CashFlow_Admin {
     public function __construct() {
         add_action( 'admin_menu',            [ $this, 'add_menu'          ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets'    ] );
-        add_action( 'admin_notices',         [ $this, 'show_notices'      ] );
+        add_action( 'admin_notices',         [ $this, 'connect_bar'       ] );
+        add_filter( 'plugin_action_links_' . plugin_basename( CASHFLOW_PLUGIN_FILE ), [ $this, 'action_links' ] );
+        add_action( 'wp_ajax_cashflow_dismiss_bar',         [ $this, 'ajax_dismiss_bar'         ] );
         add_action( 'wp_ajax_cashflow_get_sync_log',        [ $this, 'ajax_get_sync_log'        ] );
         add_action( 'wp_ajax_cashflow_disconnect',          [ $this, 'ajax_disconnect'          ] );
     }
@@ -18,7 +20,7 @@ class CashFlow_Admin {
     public function add_menu() {
         add_menu_page(
             'CashFlow Sync',
-            'CashFlow Sync',
+            'CashFlow Sync' . self::menu_dot(),
             'manage_woocommerce',
             'cashflow-sync',
             [ $this, 'render_page' ],
@@ -44,19 +46,54 @@ class CashFlow_Admin {
         ] );
     }
 
-    public function show_notices() {
-        if ( get_transient( 'cashflow_activated' ) ) {
-            delete_transient( 'cashflow_activated' );
-            $settings = CashFlow_Plugin::get_settings();
-            echo '<div class="notice notice-success is-dismissible"><p>';
-            if ( ! empty( $settings['connected'] ) ) {
-                echo '<strong>CashFlow Sync</strong> is active.';
-            } else {
-                $url = admin_url( 'admin.php?page=cashflow-sync' );
-                printf( '<strong>CashFlow Sync</strong> is active. <a href="%s">Connect your store</a>', esc_url( $url ) );
-            }
-            echo '</p></div>';
+    /** Stays on the menu for as long as the shop is not connected, also after the bar was closed. */
+    private static function menu_dot() {
+        if ( CashFlow_Connection::CONNECTED === CashFlow_Connection::state() ) { return ''; }
+        return ' <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b"></span>'
+            . '<span class="screen-reader-text">Not connected</span>';
+    }
+
+    /** "Settings" before "Deactivate" on the Plugins page. */
+    public function action_links( $links ) {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) { return $links; }
+        $settings = sprintf( '<a href="%s">Settings</a>', esc_url( admin_url( 'admin.php?page=cashflow-sync' ) ) );
+        return array_merge( [ 'settings' => $settings ], (array) $links );
+    }
+
+    /** Shown while somebody has to connect this shop, until this person closes it. */
+    public function connect_bar() {
+        if ( ! current_user_can( 'manage_woocommerce' ) || ! self::on_shop_screen() ) { return; }
+        $state = CashFlow_Connection::state();
+        if ( CashFlow_Connection::CONNECTED === $state || $state === get_user_option( CashFlow_Connection::DISMISSED_META ) ) { return; }
+
+        $lost = CashFlow_Connection::REFUSED === $state;
+        CashFlow_Bar::show( [
+            'tone'    => $lost ? 'danger' : 'brand',
+            'title'   => $lost ? 'CashFlow no longer knows this shop' : 'Connect this shop to CashFlow',
+            'text'    => $lost ? 'Orders and products are not being shared. Connect it again.' : 'Manage your cashflow, orders and stock in one place.',
+            'button'  => [ $lost ? 'Connect again' : 'Connect shop', CashFlow_Connection::connect_url(), true ],
+            'dismiss' => $state,
+        ] );
+    }
+
+    /** The Dashboard, Plugins, WooCommerce and Products. Our own page says it itself. */
+    private static function on_shop_screen() {
+        $screen = get_current_screen();
+        if ( ! $screen ) { return false; }
+        return in_array( $screen->id, [ 'dashboard', 'plugins', 'toplevel_page_woocommerce' ], true )
+            || in_array( $screen->post_type, [ 'product', 'shop_order', 'shop_coupon' ], true )
+            || 0 === strpos( $screen->id, 'woocommerce_page_' )
+            || 0 === strpos( $screen->id, 'product_page_' );
+    }
+
+    public function ajax_dismiss_bar() {
+        check_ajax_referer( 'cashflow_nonce', 'nonce' );
+        $state = isset( $_POST['state'] ) ? sanitize_text_field( wp_unslash( $_POST['state'] ) ) : '';
+        if ( ! current_user_can( 'manage_woocommerce' ) || ! in_array( $state, [ CashFlow_Connection::NOT_CONNECTED, CashFlow_Connection::REFUSED ], true ) ) {
+            wp_send_json_error( [ 'message' => 'This could not be dismissed' ] );
         }
+        update_user_option( get_current_user_id(), CashFlow_Connection::DISMISSED_META, $state );
+        wp_send_json_success( [] );
     }
 
     public function ajax_get_sync_log() {

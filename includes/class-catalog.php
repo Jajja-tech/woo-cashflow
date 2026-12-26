@@ -65,7 +65,7 @@ class CashFlow_Catalog {
     const SQL_NAMES = [
         'show_table', 'insert', 'insert_set', 'claim_real', 'claim_any', 'claim_listed', 'select_claimed', 'done',
         'release_failed', 'release_untried', 'park', 'clear_parked', 'count_pending', 'count_parked',
-        'parked_ids', 'enumerate', 'exists_listed', 'post_of',
+        'parked_ids', 'enumerate', 'count_set', 'exists_listed', 'post_of',
     ];
 
     /** The set [B7]: parents only; these statuses; everything else is outside it. */
@@ -228,6 +228,8 @@ class CashFlow_Catalog {
             // plugin's pre_get_posts / posts_where filters can shorten a WP_Query,
             // and a shortened list would TRASH the products it left out.
             'enumerate'       => "SELECT ID FROM {p} WHERE post_type = 'product' AND post_status IN ({set}) AND ID > %d ORDER BY ID ASC LIMIT %d",
+            // How many the list will hold: the same set, counted.
+            'count_set'       => "SELECT COUNT(*) FROM {p} WHERE post_type = 'product' AND post_status IN ({set})",
             // Which of the listed ids still have an UNPARKED row — how a
             // solo id leaves the list once nothing more can ever happen to
             // it: either its row is simply gone [CRITICAL, review-4], or it
@@ -546,6 +548,18 @@ class CashFlow_Catalog {
             return null;   // not this query's answer
         }
         return 'product' !== ( $row['post_type'] ?? '' ) || ! in_array( (string) ( $row['post_status'] ?? '' ), self::SET_STATUSES, true );
+    }
+
+    /** How many products are in the set. null when the database did not say. */
+    public static function count_set() {
+        global $wpdb;
+        $sql = self::sql( 'count_set' );
+        $n   = $wpdb->get_var( $sql );
+        if ( '' !== (string) $wpdb->last_error || $wpdb->last_query !== $sql || ! is_numeric( $n ) ) {
+            self::note_error( 'The products could not be counted: ' . $wpdb->last_error );
+            return null;
+        }
+        return (int) $n;
     }
 
     public static function count_pending() {
@@ -1769,7 +1783,14 @@ class CashFlow_Catalog {
      */
     private function open_list( $secret, array $st ) {
         global $wpdb;
-        $res   = $this->post( $secret, self::EP_OPEN, self::encode( [ 'site' => self::site() ] ) );
+        $body  = [ 'site' => self::site() ];
+        // How many products the shop has, so CashFlow can say "8 of 12". Left
+        // out when it could not be counted: the list does not need it.
+        $total = self::count_set();
+        if ( null !== $total ) {
+            $body['total'] = $total;
+        }
+        $res   = $this->post( $secret, self::EP_OPEN, self::encode( $body ) );
         $class = self::classify( $res, [ __CLASS__, 'has_open_shape' ] );
         if ( 'stop' === $class && ! empty( $res['ok'] ) ) {
             // A 2xx, but neither of the two shapes the wire promises — the

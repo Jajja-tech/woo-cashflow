@@ -220,6 +220,7 @@ class CashFlow_REST {
             'store_url'    => get_site_url(),
         ] );
         CashFlow_Connection::settled();
+        CashFlow_Connection::contact_now();
         CashFlow_Plugin::log( 'configure', 'store', 0, 'success', "Configured by backend → store $store_id" );
         return new WP_REST_Response( [ 'ok' => true ], 200 );
     }

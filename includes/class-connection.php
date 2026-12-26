@@ -48,6 +48,23 @@ class CashFlow_Connection {
         delete_metadata( 'user', 0, $wpdb->get_blog_prefix() . self::DISMISSED_META, '', true );
     }
 
+    /**
+     * The shop was just connected and its owner is watching: ask for work and
+     * send the products now. The timers run only when somebody visits the shop,
+     * which on a new shop can be a long wait.
+     *
+     * One extra run of each job goes into Action Scheduler, so its own locking
+     * still holds, and WordPress is asked to work the queue off in a request of
+     * its own. Where that request does not get through, the next visit does it.
+     */
+    public static function contact_now() {
+        if ( ! function_exists( 'as_schedule_single_action' ) ) { return; }
+        as_schedule_single_action( time(), CashFlow_Sync_Pull::TICK_HOOK, [], CashFlow_Sync_Pull::AS_GROUP );
+        as_schedule_single_action( time(), CashFlow_Catalog::TICK_HOOK, [], CashFlow_Catalog::AS_GROUP, false, CashFlow_Catalog::AS_PRIORITY );
+        wp_schedule_single_event( time(), 'action_scheduler_run_queue', [ 'CashFlow' ] );
+        spawn_cron();
+    }
+
     /** Opens the WooCommerce setup in CashFlow with this shop's address filled in. */
     public static function connect_url() {
         return 'https://app.cashflow.pk/integrations?connectShop=' . rawurlencode( CashFlow_Security::get_verified_site_url() );

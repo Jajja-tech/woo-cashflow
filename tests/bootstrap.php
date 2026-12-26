@@ -308,6 +308,7 @@ class WP_Error {
  */
 if ( ! class_exists( 'CashFlow_Plugin' ) ) {
     class CashFlow_Plugin {
+        public static function save_settings( array $s ) { CF_TestState::$options[ CASHFLOW_OPTION_KEY ] = $s + self::get_settings(); }
         public static function get_settings() {
             return array_merge( [ 'store_id' => '', 'org_id' => '', 'connected' => false, 'connected_at' => '', 'store_url' => '' ], (array) get_option( CASHFLOW_OPTION_KEY, [] ) );
         }

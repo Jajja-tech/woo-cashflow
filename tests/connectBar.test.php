@@ -100,6 +100,29 @@ ok( 'no dot when connected', '' === $dot->invoke( null ) );
 ok( 'Settings comes before Deactivate', [ 'settings', 'deactivate' ] === array_keys( $admin->action_links( [ 'deactivate' => 'x' ] ) ) );
 ok( 'hooked to this plugin\'s own row', isset( CF_TestState::$filters['plugin_action_links_woo-cashflow/woo-cashflow.php'] ) );
 
+echo "── a shop that was just connected speaks at once\n";
+require_once __DIR__ . '/../includes/class-sync-pull.php';
+require_once __DIR__ . '/../includes/class-catalog.php';
+require_once __DIR__ . '/../includes/class-rest.php';
+$GLOBALS['cf_cron'] = [];
+function esc_url_raw( $u ) { return $u; }
+function current_time( $type ) { return '2026-12-26 17:03:03'; }
+class WP_REST_Response { public function __construct( public $data, public $status ) {} }
+function wp_schedule_single_event( $at, $hook, $args = [] ) { $GLOBALS['cf_cron'][] = [ $at <= time() ? 'due' : 'later', $hook, $args ]; return true; }
+function spawn_cron() { $GLOBALS['cf_cron'][] = 'spawned'; return true; }
+CF_TestState::$as_singles = [];
+$body = [ 'store_id' => 's1', 'org_id' => 'o1', 'connection_secret' => 'sec' ];
+$ask  = fn( $body ) => ( new CashFlow_REST() )->configure( new class( $body ) {
+    public function __construct( private array $b ) {}
+    public function get_param( $k ) { return $this->b[ $k ] ?? null; }
+} );
+$ask( [ 'store_id' => 's1' ] );
+ok( 'a refused setup asks for nothing', [] === $GLOBALS['cf_cron'] && [] === CF_TestState::$as_singles );
+$ask( $body );
+$due = array_map( fn( $a ) => $a['timestamp'] <= time() ? $a['hook'] : 'later', array_values( CF_TestState::$as_singles ) );
+ok( 'both jobs are due now', [ CashFlow_Sync_Pull::TICK_HOOK, CashFlow_Catalog::TICK_HOOK ] === $due );
+ok( 'and WordPress works them off without waiting for a visitor', [ [ 'due', 'action_scheduler_run_queue', [ 'CashFlow' ] ], 'spawned' ] === $GLOBALS['cf_cron'] );
+
 echo "── every notice uses the one bar\n";
 $src = file_get_contents( __DIR__ . '/../woo-cashflow.php' ) . file_get_contents( __DIR__ . '/../admin/class-admin.php' );
 ok( 'no plain WordPress notice is left', ! preg_match( '/<div class="(notice|error|updated)/', $src ) );

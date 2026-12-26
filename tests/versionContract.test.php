@@ -21,6 +21,6 @@ ok( 'header Version equals CASHFLOW_VERSION', ( $h[1] ?? 'a' ) === ( $c[1] ?? 'b
     'header ' . ( $h[1] ?? '?' ) . ' vs constant ' . ( $c[1] ?? '?' ) );
 ok( 'the harness reports the same version the plugin does', CASHFLOW_VERSION === ( $c[1] ?? '' ),
     'harness ' . CASHFLOW_VERSION );
-ok( 'this release is 6.16.0 (an order arrives whole, with a version)', ( $c[1] ?? '' ) === '6.16.0' );
+ok( 'this release is 6.17.0 (the connect bar)', ( $c[1] ?? '' ) === '6.17.0' );
 
 summary();

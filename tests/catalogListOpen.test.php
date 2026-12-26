@@ -40,11 +40,20 @@ opens( $opened );
 run_job();
 $c = calls_to( '/plugin/catalog/list/open' );
 ok( 'one open', count( $c ) === 1 );
-ok( 'its body is just the site', json_decode( $c[0]['body'] ?? 'null', true ) === [ 'site' => [ 'siteurl' => 'https://zensha.pk', 'home' => 'https://zensha.pk' ] ] );
+ok( 'its body is the site and how many products there are', json_decode( $c[0]['body'] ?? 'null', true ) === [ 'site' => [ 'siteurl' => 'https://zensha.pk', 'home' => 'https://zensha.pk' ], 'total' => 0 ] );
 ok( 'with the 10-second timeout', ( $c[0]['timeout'] ?? null ) === 10 );
 $st = CashFlow_Catalog::list_state();
 ok( 'the list id, position and page size are kept', ( $st['list_id'] ?? null ) === LIST_ID && ( $st['after_id'] ?? null ) === 0 && ( $st['page_size'] ?? null ) === 1000 );
 ok( 'and when it opened', ( $st['last_opened_at'] ?? null ) === $T );
+
+echo "── a count that failed is left out; the list still opens\n";
+store();
+CF_TestState::$db_error_on = 'SELECT COUNT(*) FROM wp_posts';
+opens( $opened );
+run_job();
+$c = calls_to( '/plugin/catalog/list/open' );
+ok( 'no total is made up', count( $c ) === 1 && ! array_key_exists( 'total', json_decode( $c[0]['body'], true ) ) );
+ok( 'the list is held', ( CashFlow_Catalog::list_state()['list_id'] ?? null ) === LIST_ID );
 
 echo "── not again within the hour, unless the server asks\n";
 store();

@@ -21,7 +21,7 @@ class CF_Test_CatalogDB {
         'claim_real' => 'query', 'claim_any' => 'query', 'claim_listed' => 'query', 'select_claimed' => 'get_results',
         'done' => 'query', 'release_failed' => 'query', 'release_untried' => 'query', 'park' => 'query',
         'clear_parked' => 'query', 'count_pending' => 'get_var', 'count_parked' => 'get_var',
-        'parked_ids' => 'get_col', 'enumerate' => 'get_col', 'exists_listed' => 'get_col', 'post_of' => 'get_results',
+        'parked_ids' => 'get_col', 'enumerate' => 'get_col', 'count_set' => 'get_var', 'exists_listed' => 'get_col', 'post_of' => 'get_results',
     ];
 
     // The exact text CashFlow_Catalog::sql() must produce, on the table names
@@ -44,6 +44,7 @@ class CF_Test_CatalogDB {
         'count_parked'    => 'SELECT COUNT(*) FROM wp_cashflow_catalog_queue WHERE parked_at IS NOT NULL',
         'parked_ids'      => 'SELECT product_id FROM wp_cashflow_catalog_queue WHERE parked_at IS NOT NULL ORDER BY id ASC LIMIT 20',
         'enumerate'       => "SELECT ID FROM wp_posts WHERE post_type = 'product' AND post_status IN ('publish', 'future', 'draft', 'pending', 'private') AND ID > %d ORDER BY ID ASC LIMIT %d",
+        'count_set'       => "SELECT COUNT(*) FROM wp_posts WHERE post_type = 'product' AND post_status IN ('publish', 'future', 'draft', 'pending', 'private')",
         'post_of'         => 'SELECT ID, post_type, post_status FROM wp_posts WHERE ID = %d',
     ];
 
@@ -222,6 +223,9 @@ class CF_Test_CatalogDB {
 
             case 'enumerate':
                 return array_map( 'strval', self::set_ids( (int) $a[0], (int) $a[1] ) );
+
+            case 'count_set':
+                return (string) count( self::set_ids( 0, PHP_INT_MAX ) );
 
             case 'post_of':
                 // One wp_posts row, as MySQL returns it (strings), or none.

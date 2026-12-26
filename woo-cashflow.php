@@ -3,7 +3,7 @@
  * Plugin Name: CashFlow Sync
  * Plugin URI:  https://cashflow.pk
  * Description: Keeps your orders, products and courier details the same in WooCommerce and CashFlow.pk.
- * Version:     6.16.0
+ * Version:     6.17.0
  * Update URI:  https://github.com/Jajja-tech/woo-cashflow
  * Author:      CashFlow.pk
  * Author URI:  https://cashflow.pk
@@ -17,7 +17,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────
-define( 'CASHFLOW_VERSION',    '6.16.0' );
+define( 'CASHFLOW_VERSION',    '6.17.0' );
 define( 'CASHFLOW_PLUGIN_FILE', __FILE__ );
 define( 'CASHFLOW_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
 define( 'CASHFLOW_PLUGIN_URL',  plugin_dir_url( __FILE__ ) );
